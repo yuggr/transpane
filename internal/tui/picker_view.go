@@ -40,6 +40,8 @@ func (a *App) pickerFooterText() string {
 	return "↑↓:選択  Enter:決定  /:検索  d:詳細  Esc:閉じる  s:再検索"
 }
 
+// pickerLayout budgets the screen for the footer first, then the title and
+// status, always leaving room for one two-line session row when possible.
 func (a *App) pickerLayout() (title, status, footer []string, listLines int, separator bool) {
 	width := a.contentWidth()
 	title = wrapDisplayLine(a.pickerTitleText(), width)
@@ -240,7 +242,7 @@ func secondLineCandidates(project, updated, id, extra, combined string) [][]stri
 }
 
 func joinFitting(parts []string, width int) (string, bool) {
-	cleaned := parts[:0]
+	cleaned := make([]string, 0, len(parts))
 	for _, part := range parts {
 		if part != "" {
 			cleaned = append(cleaned, part)

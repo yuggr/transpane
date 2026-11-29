@@ -228,7 +228,7 @@ func nextTitleRecord(reader *lineReader, consumed, lines *int) ([]byte, bool) {
 		return nil, false
 	}
 	*consumed += len(line)
-	*lines++
+	(*lines)++
 	if !complete {
 		return nil, false
 	}

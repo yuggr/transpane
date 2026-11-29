@@ -1,3 +1,4 @@
+// Package tui is the Bubble Tea presentation layer.
 package tui
 
 import (

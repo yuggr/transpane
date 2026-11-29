@@ -116,7 +116,7 @@ func parseGlobalArg(parsed *parsedArgs, args []string, index int, arg string) (i
 
 func parseCommandAfterSeparator(parsed *parsedArgs, args []string, index int) (int, error) {
 	index++
-	if index >= len(args) || parsed.command != "" {
+	if index >= len(args) {
 		return index, nil
 	}
 	if !validCommand(args[index]) {
