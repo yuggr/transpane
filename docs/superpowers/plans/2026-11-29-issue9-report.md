@@ -3,7 +3,7 @@
 STATUS: COMPLETE
 
 - BASE: `1d4c93e30b445386fe33d5944ce456fd2a75022a`（最新 main）
-- 計測対象コード HEAD: `5d3bca2`（本レポートのコミットを含まない）
+- 計測対象コード HEAD: `779b70d`（本レポートのコミットを含まない）
 - 作業ブランチ: `refactor/issue-9-responsibility-complexity`
 - PR: https://github.com/yuggr/transpane/pull/15
 
@@ -62,7 +62,7 @@ jq -r '.files[]
 | p95 | 17 | 12 | -5 |
 | p90 | 12 | 9 | -3 |
 | p50 | 2 | 2 | 0 |
-| 合計認知的複雑度 | 1686 | 1581 | -105（-6.2%） |
+| 合計認知的複雑度 | 1686 | 1580 | -106（-6.3%） |
 | 平均認知的複雑度 | 4.47 | 3.61 | -0.86 |
 | 関数数 | 377 | 438 | +61（+16.2%） |
 | cognitive > 15 の関数数 | 20 | 0 | -20 |
@@ -70,11 +70,11 @@ jq -r '.files[]
 | 2 行以下の関数数 | 24 | 24 | 0 |
 | 最大循環的複雑度 | 39 | 29 | -10 |
 | 循環的複雑度 p95 | 14 | 10 | -4 |
-| 合計循環的複雑度 | 1745 | 1818 | +73（+4.2%） |
+| 合計循環的複雑度 | 1745 | 1817 | +72（+4.1%） |
 | 本番 Go ファイル数 | 29 | 38 | +9 |
 | 最大ファイル物理行数 | 1329（`internal/monitor/monitor.go`） | 559（`internal/transcript/discover.go`） | -770 |
 
-関数数が増えたのは Extract Method で既存関数の本体を補助関数へ移したためである。2 行以下の関数は 24 個のまま増えておらず、薄い wrapper の量産はしていない。合計循環的複雑度の増加は関数数の増加に伴うもので、1 関数あたりの平均は 4.63 から 4.15 へ下がった。合計 cognitive は分岐を削除せずに 105 減らした。
+関数数が増えたのは Extract Method で既存関数の本体を補助関数へ移したためである。2 行以下の関数は 24 個のまま増えておらず、薄い wrapper の量産はしていない。合計循環的複雑度の増加は関数数の増加に伴うもので、1 関数あたりの平均は 4.63 から 4.15 へ下がった。合計 cognitive は分岐を削除せずに 106 減らした。
 
 ## 3. 改善対象の選定理由
 
@@ -210,6 +210,20 @@ A internal/tui/view.go
 
 PTY は `github.com/creack/pty` 等の追加依存を入れず、Python の `pty` + `TIOCSWINSZ` で実行した。実端末での目視による CJK セル幅・リサイズの最終確認は NOT RUN（既存の描画単体テストと PTY で代替）。G26（実 Codex/Claude/PLaMo）は本 Issue の対象外であり、従来どおり NOT RUN。
 
+## 8.1 独立レビュー
+
+完了後に別コンテキストのレビューを実施した。レビューは差分の移動順序、副作用順序、早期 return、世代確認、エラー分類、検証順序、TUI の衝突ラベルを確認し、さらに一時コピー上で Base 実装との差分テスト（CLI 引数列、設定、タイトル境界、TUI ラベル）を実行した。判定は「Ready to merge: Yes」で、Critical / Important の指摘はなかった。
+
+Minor 指摘のうち次の 5 件を修正した。
+
+- `internal/tui/app.go` の package コメント復元
+- `pickerLayout` の高さ配分コメント復元
+- `joinFitting` の入力スライス破壊を避ける割当
+- `parseCommandAfterSeparator` の到達不能条件削除
+- `nextTitleRecord` の `(*lines)++` への表記統一
+
+追加の characterization test は追加していない。既存 barrier/race/compat テストとレビューの差分テストで、今回の抽出による回帰がないことを確認した。
+
 ## 9. 未実施項目・残存リスク
 
 - 実端末での目視確認（フォント依存の CJK 幅、リサイズ時の見た目）は NOT RUN。PTY と既存の幅テストで代替した。
@@ -229,4 +243,5 @@ a65fdd9 refactor(cli,config): separate parsing and validation stages
 3133a70 style(monitor): apply gofumpt spacing
 428f25f style: apply gofumpt
 5d3bca2 refactor(transcript): keep title scan streaming
+779b70d refactor: address review comments
 ```
