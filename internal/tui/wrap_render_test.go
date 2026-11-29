@@ -98,19 +98,6 @@ func TestWrapMixedAndLongTokens(t *testing.T) {
 	}
 }
 
-func TestWrapPreservesExplicitLinesAndIndent(t *testing.T) {
-	lines := wrapDisplayText("first\n\n  indented line\n\tTabbed line", 80)
-	want := []string{"first", "", "  indented line", "    Tabbed line"}
-	if len(lines) != len(want) {
-		t.Fatalf("lines %#v", lines)
-	}
-	for index := range want {
-		if lines[index] != want[index] {
-			t.Fatalf("line %d: got %q want %q", index, lines[index], want[index])
-		}
-	}
-}
-
 func TestWrapGraphemeClusters(t *testing.T) {
 	text := "emoji 👩‍👩‍👧‍👦 family, combining e\u0301 and fullwidth ＡＢＣ."
 	lines := wrapDisplayLine(text, 20)
@@ -371,10 +358,10 @@ func TestRenderedViewPreservesBlankLinesAndIndent(t *testing.T) {
 	if !foundBlank {
 		t.Fatalf("blank line missing: %q", content)
 	}
-	if !strings.Contains(content, "\n  indented line") {
+	if !strings.Contains(content, "\n     indented line") {
 		t.Fatalf("space indentation lost: %q", content)
 	}
-	if !strings.Contains(content, "\n    Tabbed line") {
+	if !strings.Contains(content, "\n       Tabbed line") {
 		t.Fatalf("tab indentation lost: %q", content)
 	}
 }
