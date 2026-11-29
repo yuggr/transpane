@@ -65,6 +65,7 @@ func (m *Monitor) finishPendingSwitch() {
 		m.pendingSwitch = nil
 	}
 }
+
 func (m *Monitor) handleScan(response readerResponse) {
 	if response.err != nil {
 		m.stop("ログを読み取れません（許可範囲外の可能性）", true)
@@ -189,6 +190,7 @@ func (m *Monitor) replaceViews(messages []domain.Message) {
 		m.schedule(ordered[index], 1)
 	}
 }
+
 func (m *Monitor) rebuild(generation uint64, note string) {
 	if generation != m.generation || m.session == nil || m.reader == nil {
 		return

@@ -26,6 +26,7 @@ func (a *App) pickerTitleText() string {
 	}
 	return fmt.Sprintf("検索: %s（%d件）", query, len(a.pickerSessions()))
 }
+
 func (a *App) pickerFooterText() string {
 	if a.picker == nil {
 		return ""
@@ -38,6 +39,7 @@ func (a *App) pickerFooterText() string {
 	}
 	return "↑↓:選択  Enter:決定  /:検索  d:詳細  Esc:閉じる  s:再検索"
 }
+
 func (a *App) pickerLayout() (title, status, footer []string, listLines int, separator bool) {
 	width := a.contentWidth()
 	title = wrapDisplayLine(a.pickerTitleText(), width)
@@ -82,10 +84,12 @@ func (a *App) pickerLayout() (title, status, footer []string, listLines int, sep
 	}
 	return title, status, footer, listLines, separator
 }
+
 func (a *App) pickerRows() int {
 	_, _, _, rows, _ := a.pickerLayout()
 	return rows
 }
+
 func (a *App) pickerView() string {
 	a.adjustPicker()
 	width := a.contentWidth()
@@ -292,6 +296,7 @@ func (a *App) pickerDetailLines(width int) []string {
 	}
 	return lines
 }
+
 func formatRelativeTime(updated float64, now time.Time) string {
 	if updated <= 0 {
 		return "更新不明"

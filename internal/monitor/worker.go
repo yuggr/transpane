@@ -17,6 +17,7 @@ func (m *Monitor) sendReader(request readerRequest) {
 	case <-m.ctx.Done():
 	}
 }
+
 func (m *Monitor) readerLoop() {
 	defer m.workers.Done()
 	for {
