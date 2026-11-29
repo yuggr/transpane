@@ -105,14 +105,18 @@ func (s displayStyles) headerLines(text string, width, margin int) []string {
 func (s displayStyles) bodyLines(text string, width, indent int) []string {
 	prefix := strings.Repeat(" ", indent)
 	lines := []string{}
+	markup := markupState{afterBlank: true}
 	for _, physical := range strings.Split(text, "\n") {
+		code := markup.codeLine(physical)
 		if physical == "" {
 			lines = append(lines, "")
 			continue
 		}
 		physical = expandTabsForDisplay(physical)
-		styled := s.inlineCode(physical)
-		wrapped := strings.Split(ansi.Wrap(styled, max(width, 1), " "), "\n")
+		if !code {
+			physical = highlightInlineCode(physical, s.codeOpen)
+		}
+		wrapped := strings.Split(ansi.Wrap(physical, max(width, 1), " "), "\n")
 		wrapped = closeStylePerLine(wrapped, s.codeOpen)
 		for _, line := range wrapped {
 			lines = append(lines, prefix+line)
@@ -122,82 +126,6 @@ func (s displayStyles) bodyLines(text string, width, indent int) []string {
 		return []string{""}
 	}
 	return lines
-}
-
-// inlineCode removes well-formed single-line backtick delimiters and wraps the
-// content in the code style. Unmatched or ambiguous spans keep their original
-// characters.
-func (s displayStyles) inlineCode(line string) string {
-	runs := backtickRuns(line)
-	if len(runs) == 0 {
-		return line
-	}
-	// next[i] is the nearest later run with the same delimiter length. Finding
-	// it once keeps pathological lines linear instead of rescanning the tail
-	// for every backtick.
-	next := make([]int, len(runs))
-	last := map[int]int{}
-	for index := len(runs) - 1; index >= 0; index-- {
-		length := runs[index].end - runs[index].start
-		next[index] = -1
-		if later, ok := last[length]; ok {
-			next[index] = later
-		}
-		last[length] = index
-	}
-
-	var builder strings.Builder
-	used := make([]bool, len(runs))
-	written := 0
-	for index, run := range runs {
-		if used[index] {
-			continue
-		}
-		closeIndex := next[index]
-		valid := false
-		content := ""
-		if closeIndex >= 0 {
-			closeRun := runs[closeIndex]
-			content = line[run.end:closeRun.start]
-			valid = content != "" && !strings.HasPrefix(content, " ") && !strings.HasSuffix(content, " ")
-		}
-		if !valid {
-			builder.WriteString(line[written:run.end])
-			written = run.end
-			continue
-		}
-		builder.WriteString(line[written:run.start])
-		builder.WriteString(s.codeOpen)
-		builder.WriteString(content)
-		builder.WriteString(ansi.ResetStyle)
-		for inner := index; inner <= closeIndex; inner++ {
-			used[inner] = true
-		}
-		written = runs[closeIndex].end
-	}
-	builder.WriteString(line[written:])
-	return builder.String()
-}
-
-type backtickRun struct {
-	start int
-	end   int
-}
-
-func backtickRuns(line string) []backtickRun {
-	runs := []backtickRun{}
-	for index := 0; index < len(line); {
-		if line[index] != '`' {
-			index++
-			continue
-		}
-		start := index
-		for index < len(line) && line[index] == '`' {
-			index++
-		}
-		runs = append(runs, backtickRun{start: start, end: index})
-	}
-	return runs
 }
 
 // closeStylePerLine reopens an inline-code span that continues on the next

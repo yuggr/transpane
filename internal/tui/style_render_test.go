@@ -1,13 +1,16 @@
 package tui
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/yuggr/transpane/internal/config"
 	"github.com/yuggr/transpane/internal/domain"
+	"github.com/yuggr/transpane/internal/monitor"
 )
 
 // ansiStateAtLineEnds fails when a line leaves an SGR attribute open. Each
@@ -116,6 +119,28 @@ func TestUnmatchedInlineCodeStaysVisible(t *testing.T) {
 	plain := ansi.Strip(app.View().Content)
 	if !strings.Contains(plain, "unmatched `backtick") || !strings.Contains(plain, "`` pair") {
 		t.Fatalf("uncertain inline syntax was rewritten: %q", plain)
+	}
+}
+
+func TestNewHonorsNOColorEnvironment(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	app := New(context.Background(), config.Config{}, nil, "", nil)
+	if app.styles.colored {
+		t.Fatal("NO_COLOR did not disable colours in New")
+	}
+	app.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	app.Update(resetMsg{views: []monitor.View{
+		makeView("a1", "Body with `code` text.", domain.MessageKindFinal, domain.TranslationStateOriginal, nil),
+	}})
+	content := app.View().Content
+	if strings.Contains(content, "38;5;") || strings.Contains(content, "48;5;") {
+		t.Fatalf("palette leaked through New with NO_COLOR: %q", content)
+	}
+	if !strings.Contains(content, "\x1b[4") {
+		t.Fatalf("inline code is not underlined with NO_COLOR: %q", content)
+	}
+	if !strings.Contains(content, "\x1b[1m") {
+		t.Fatalf("header is not bold with NO_COLOR: %q", content)
 	}
 }
 
