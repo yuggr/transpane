@@ -574,3 +574,45 @@ func TestFitSecondLineNeverDropsPathDiscriminator(t *testing.T) {
 		t.Fatalf("narrow line lost the path discriminator: %q", narrow)
 	}
 }
+
+func TestPickerCapsLongCollidingPathDiscriminators(t *testing.T) {
+	id := "aaaaaaaa-0000-4000-8000-000000000001"
+	cwd := "/home/wsl/work/projects/very-long-common-prefix"
+	updated := time.Now().Add(-time.Minute)
+	history := "claude-jsonl"
+	first := domain.SessionInfo{
+		Provider: domain.ProviderClaude, ThreadID: id,
+		Path: "/root/.claude/projects/-home-wsl-work-projects-very-long-common-prefix-alpha/" + id + ".jsonl",
+		Cwd:  &cwd, Title: "same work", HistoryMode: &history,
+		UpdatedAt: float64(updated.UnixNano()) / 1e9,
+	}
+	second := first
+	second.Path = "/root/.claude/projects/-home-wsl-work-projects-very-long-common-prefix-beta/" + id + ".jsonl"
+	sessions := []domain.SessionInfo{first, second}
+	rows := buildPickerRows(sessions, time.Now())
+	for index, row := range rows {
+		if row.extra == "" || !strings.HasPrefix(row.extra, "#") {
+			t.Fatalf("row %d did not use a fingerprint: %#v", index, row)
+		}
+		if width := ansi.StringWidth(row.extra); width > maxDiscriminatorCells {
+			t.Fatalf("row %d discriminator width %d exceeds cap: %q", index, width, row.extra)
+		}
+	}
+	if rows[0].extra == rows[1].extra {
+		t.Fatalf("capped discriminators collide: %#v", rows)
+	}
+
+	app := pickerTestApp(t, 40, 24, sessions)
+	assertPickerLinesFit(t, app, 40)
+	content := app.View().Content
+	if !strings.Contains(content, rows[0].extra) || !strings.Contains(content, rows[1].extra) {
+		t.Fatalf("40-cell render hides a discriminator: %q", content)
+	}
+
+	app.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	app.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
+	detail := strings.Join(strings.Fields(app.View().Content), "")
+	if !strings.Contains(detail, second.Path) {
+		t.Fatalf("detail view does not expose the full path: %q", detail)
+	}
+}

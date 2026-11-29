@@ -750,24 +750,30 @@ func pathDiscriminators(sessions []domain.SessionInfo) []string {
 	return labels
 }
 
+// maxDiscriminatorCells keeps a path label short enough to survive the
+// 40-cell renderer without being truncated into an identical string. Labels
+// longer than this use a SessionKey fingerprint instead.
+const maxDiscriminatorCells = 20
+
 // uniqueDiscriminators checks the shortened labels themselves. If a path
-// basename truncation still collides, replace the colliding labels with a
-// deterministic SessionKey fingerprint and grow it until unique.
+// basename truncation still collides, or a label is too wide to survive the
+// picker layout, replace it with a deterministic SessionKey fingerprint and
+// grow the fingerprint until unique.
 func uniqueDiscriminators(labels []string, sessions []domain.SessionInfo, indices []int) {
 	for length := 8; length <= 64; length += 4 {
 		counts := map[string]int{}
 		for _, index := range indices {
 			counts[labels[index]]++
 		}
-		duplicate := false
+		changed := false
 		for _, index := range indices {
-			if counts[labels[index]] <= 1 {
+			if counts[labels[index]] <= 1 && ansi.StringWidth(labels[index]) <= maxDiscriminatorCells {
 				continue
 			}
-			duplicate = true
+			changed = true
 			labels[index] = "#" + sessionFingerprint(sessions[index], length)
 		}
-		if !duplicate {
+		if !changed {
 			return
 		}
 	}

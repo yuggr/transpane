@@ -38,3 +38,6 @@ identity.
       suffixes at narrow widths.
 - [x] P3-01: add inode identity and retain negative cache entries.
 - [x] P3-02: scroll the detail view so every field is reachable.
+- [x] P2-05 follow-up: cap rendered path discriminators at 20 cells and
+      fall back to the SessionKey fingerprint before the layout can
+      truncate two labels into the same string.

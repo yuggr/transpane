@@ -102,10 +102,12 @@ Each candidate occupies two lines:
 - `DisplayID` is reused. When short IDs collide, the shortest unique
   prefix is used. When the provider and raw ID also collide, the
   shortest unique parent-directory suffix of the log path is appended;
-  if the directories are identical, the file basename is used. If the
-  shortened basename still collides, a deterministic short
-  `SessionKey` fingerprint (`#` plus a SHA-256 prefix) is used and grown
-  until unique.
+  if the directories are identical, the file basename is used. A path
+  label is capped at 20 display cells, because longer labels would be
+  truncated into identical strings by the 40-cell layout. If the cap is
+  exceeded, or the shortened label still collides, a deterministic
+  short `SessionKey` fingerprint (`#` plus a SHA-256 prefix) is used and
+  grown until unique.
 - Relative times are `たった今`, `N分前`, `N時間前`, `昨日`, `N日前`,
   `N週間前`, `Nか月前` or `N年前`.
 - At narrow widths the second line keeps the update time and then the
