@@ -183,7 +183,7 @@ A internal/tui/view.go
 | 高複雑度箇所の改善で理解・変更・検証が容易になる。残す箇所には理由 | PASS | 最大 56 → 15、p95 17 → 12、>15 が 20 → 0。残存 15 は §5 に理由を記載。 |
 | 無意味な抽象化、重複、依存増加がない | PASS | 新規 interface・package・依存なし。2 行以下の関数は 24 → 24。 |
 | 既存の機能・CLI・永続データ・セキュリティ境界に意図しない変更がない | PASS | 既存 Go テスト 290 件、Python テスト 219 件、互換 golden、PTY が成功。 |
-| 既存テスト、race、静的解析、脆弱性、フォーマット、CGO=0 ビルド、CI が成功 | PASS（CI は PR 後に確認） | §8 のローカル結果。CI 結果は PR に記載。 |
+| 既存テスト、race、静的解析、脆弱性、フォーマット、CGO=0 ビルド、CI が成功 | PASS | §8 のローカル結果と GitHub Actions（PR #15）。 |
 | #6/#7 との重複変更を避け、機能改善とリファクタリングを分離 | PASS | PR #11/#13 の選択機能・表示スタイルを変更せず、構造分離のみ。機能修正は含めない。 |
 
 ## 8. 品質検査・検証結果
@@ -206,6 +206,7 @@ A internal/tui/view.go
 | PTY 描画・操作（40/60/80/120 セル、20 行） | PASS（原文・status・body 表示、`q` で終了コード 0） |
 | PTY picker（80 セル） | PASS（選択見出し表示、`q` で終了コード 0） |
 | PTY キー操作（`o` 原文切替、End、`q`） | PASS |
+| GitHub Actions `test` / `race` / `build`（PR #15） | PASS（run `46270685878`） |
 
 PTY は `github.com/creack/pty` 等の追加依存を入れず、Python の `pty` + `TIOCSWINSZ` で実行した。実端末での目視による CJK セル幅・リサイズの最終確認は NOT RUN（既存の描画単体テストと PTY で代替）。G26（実 Codex/Claude/PLaMo）は本 Issue の対象外であり、従来どおり NOT RUN。
 
