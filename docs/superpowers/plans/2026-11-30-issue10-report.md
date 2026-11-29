@@ -16,7 +16,12 @@ STATUS: PARTIAL（独立レビュー・CI・PR 作成待ち。完了時に更新
 |---|---|---|
 | Go | 1.27.4 | `mise.toml` |
 | golangci-lint | 2.15.0 | `mise.toml` |
-| Omen | 5.1.0 | `mise.toml` の `github:panbanda/omen = "omen-v5.1.0"` |
+| Omen | 5.1.0 | `mise x rust@1.92.0 cargo:omen-cli@5.1.0`（診断タスク内でソースビルド） |
+
+Omen の GitHub Release バイナリは GLIBC 2.43 を要求し、CI の ubuntu-24.04
+（GLIBC 2.39）で起動しなかった。そのため診断タスクだけが mise の cargo backend で
+同一バージョンをソースビルドする。初回ビルドはローカルで約 4 分 10 秒、CI では
+runner の性能に依存する。他の job は Omen をインストールしない。
 | govulncheck | v1.10.0 | `mise.toml` |
 
 再現コマンド:
@@ -164,7 +169,8 @@ funlen 1 件、400 行超 3 件が出力され、終了コードは 0 だった�
 | `mise run build` | 2.55 s |
 | `mise run quality:advisory` | 1.68 s（lint 単体 0.51 s） |
 | `mise run quality:selftest` | 13.7 s |
-| `mise run quality:diagnose`（Omen キャッシュ済み） | 0.29 s |
+| `mise run quality:diagnose`（Omen ソースビルド込み、初回） | 約 250 s（うちビルド 249 s） |
+| `mise run quality:diagnose`（ビルド済み） | 0.29 s |
 
 ## 8. 変更ファイル
 
@@ -250,6 +256,7 @@ lint するため実害がないことを確認した。指摘によるコード
 - gocognit baseline は関数名照合。baseline 関数の改名は baseline 更新が必要。
 - 変更リスクは git 履歴依存。履歴なしでは NOT MEASURED。
 - required checks 未設定のため、現状の CI はマージを強制阻止しない。
-- Omen は GitHub Release の linux x86_64 バイナリを mise で固定する。他の
-  プラットフォームでの診断は未検証。
+- Omen は `omen-cli 5.1.0` を Rust 1.92.0 でソースビルドする。初回診断はビルド
+  時間を要する。GitHub Release の linux x86_64 バイナリは GLIBC 2.43 要求のため
+  ubuntu-24.04 では使用しない。他のプラットフォームでの診断は未検証。
 - 実端末での目視・実 Codex/Claude/PLaMo の end-to-end は Issue #10 の対象外で NOT RUN。

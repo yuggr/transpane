@@ -16,8 +16,13 @@
 |---|---|---|
 | Go | 1.27.4 | ビルド・テスト |
 | golangci-lint | 2.15.0 | 必須 lint / 警告 lint / フォーマット |
-| Omen | 5.1.0（`github:panbanda/omen`、tag `omen-v5.1.0`） | base/head 診断 |
+| Omen | 5.1.0（`mise x rust@1.92.0 cargo:omen-cli@5.1.0`） | base/head 診断 |
 | govulncheck | v1.10.0 | 脆弱性検査 |
+
+Omen の GitHub Release バイナリは GLIBC 2.43 を要求し、CI の ubuntu-24.04
+（GLIBC 2.39）では起動しない。再現性と互換性のため、`quality:diagnose` だけが
+mise の cargo backend で `omen-cli 5.1.0` を Rust 1.92.0 からソースビルドする。
+他の job では Omen をインストールしない。
 
 ## 2. Baseline（#9 マージ後 main、同一スコープ）
 

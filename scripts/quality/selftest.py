@@ -352,6 +352,23 @@ linters:
             code == 2 and "FAILED" in out and "Cognitive max" not in out,
             out,
         )
+        # A fake that succeeds for complexity/clones but fails for diff proves
+        # NOT MEASURED is distinct from FAILED without needing a real Omen.
+        partialbin = tmp / "partialbin"
+        partialbin.mkdir()
+        partial_omen = partialbin / "omen"
+        write(
+            partial_omen,
+            """#!/bin/sh
+case "$1" in
+  --version) echo 'omen 5.1.0' ;;
+  complexity) echo '{"files":[{"language":"Go","file":"internal/cli/cli.go","functions":[{"name":"Use","metrics":{"cognitive":1}}]}]}' ;;
+  clones) echo '{"groups":[]}' ;;
+  *) exit 1 ;;
+esac
+""",
+        )
+        partial_omen.chmod(0o755)
         code, out = run(
             [
                 sys.executable,
@@ -366,6 +383,7 @@ linters:
                 "0000000000000000000000000000000000000000",
             ],
             REPO,
+            env={"PATH": f"{partialbin}:{os.environ.get('PATH', '')}"},
         )
         check(
             "unavailable change risk is NOT MEASURED, not a failure",

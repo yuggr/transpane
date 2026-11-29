@@ -2,7 +2,6 @@
 go = "1.27.4"
 "golangci-lint" = "2.15.0"
 "go:golang.org/x/vuln/cmd/govulncheck" = "v1.10.0"
-"github:panbanda/omen" = "omen-v5.1.0"
 
 [tasks.check]
 description = "Run vet, tests and required lint"
@@ -21,7 +20,7 @@ run = "python3 scripts/quality/selftest.py"
 
 [tasks."quality:diagnose"]
 description = "Report base/head maintainability diagnostics with Omen"
-run = "bash scripts/quality/diagnose.sh"
+run = "mise x rust@1.92.0 cargo:omen-cli@5.1.0 -- bash scripts/quality/diagnose.sh"
 
 [tasks.race]
 description = "Run the race detector"
