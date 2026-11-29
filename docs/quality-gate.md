@@ -181,7 +181,12 @@ code owner review を必須にしていないため、これは強制ではな�
 ## 9. 既知の制約
 
 - gocognit と Omen の値は一致しない。必須は gocognit、診断は Omen と役割を分ける。
-- gocognit の baseline は関数名で照合する。改名時は baseline 更新が必要。
+- gocognit の baseline は関数名で照合する。baseline 関数を改名した場合は baseline
+  更新が必要。ファイル移動は関数名で照合するため通過する。
+- baseline の除外はモジュール全体で関数名に一致する。別パッケージに同じ名前の
+  新規関数を作り、その名前の許可範囲内に収めると除外され得る（既知の穴）。
+  これは名前の再利用という意図的な操作を必要とし、CODEOWNERS のレビュー対象外で
+  あるため、レビュー時に新しい関数名が baseline と衝突しないことを確認する。
 - Omen の変更リスクは git 履歴に依存する。履歴のない環境では `NOT MEASURED` になる。
 - 絶対上限と範囲付き baseline の併用。gocognit の既存超過は 6 関数だけで、
   すべて §2 の範囲付き baseline に列挙している。baseline 外の既存超過は 0 件。

@@ -5,7 +5,7 @@ STATUS: PARTIAL（独立レビュー・CI・PR 作成待ち。完了時に更新
 - BASE: `de21a24451901609051e40874a9915ed145a9296`（PR #15 マージ後の main。PR #15 は 2026-11-29T15:01:45Z に merged）
 - 作業ブランチ: `ci/issue-10-quality-gate`
 - 実装 HEAD（品質ゲート）: `50762d6`。本レポートを含むレビュー対象 HEAD は PR に記録する。
-- PR: 作成後に追記
+- PR: https://github.com/yuggr/transpane/pull/16
 
 ## 1. 計測方法・ツール
 
@@ -227,6 +227,22 @@ A scripts/quality/selftest.py
   `build` を required checks に追加する案を提示するが、管理設定は変更しない。
 - `diagnostics` は必須候補に含めない（値の増加で止めないため）。
 - 独立レビューと CI の最終結果は PR に記録する。
+
+## 11.1 独立レビュー
+
+| 項目 | 内容 |
+|---|---|
+| レビュー担当モデル | Qwen4 Max（`opencode-go/qwen4-max`） |
+| レビュー回数 | 1（コード変更なしの最終確認を別途実施） |
+| 対象 HEAD | `3a9ea7da4533a391e5f905de38843f72a3faffec` |
+| 判定 | APPROVE |
+| Critical / Important | なし |
+| Minor | baseline 除外が関数名スコープでモジュール全体に一致する既知の穴、selftest の baseline が合成設定、advisory の exit 1 が型エラーも警告扱い |
+
+Minor のうち baseline の名前衝突は `docs/quality-gate.md` §9 に未達条件として明記した。
+他はコード変更を伴わない運用上の注記で、必須検査の `test` job が同じパッケージを
+lint するため実害がないことを確認した。指摘によるコード修正はない。最終 HEAD は
+文書更新後に再確認する。
 
 ## 12. 残存リスク・制約
 
