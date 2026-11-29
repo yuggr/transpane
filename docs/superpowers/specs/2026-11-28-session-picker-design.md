@@ -48,10 +48,11 @@ readers.
   allowlisted user message.
 - Codex: parse `session_meta.history_mode`, then use the existing
   `Extractor` to obtain the first allowlisted `user` message.
-- Title extraction mirrors the Reader halt conditions: an unsupported
-  Codex `history_mode`, a Codex `session_meta` ID mismatch, or a Claude
-  `thread_mismatch` stops the scan. No record after the anomaly can
-  supply a title.
+- Title extraction mirrors the Reader halt conditions in both the head
+  and the bounded tail: an unsupported Codex `history_mode`, a Codex
+  `session_meta` ID mismatch, or a Claude `thread_mismatch` stops the
+  scan. A tail mismatch also suppresses a head title, so no record after
+  the anomaly can supply a title.
 - Claude `ai-title` records use one validation path in both the head and
   tail scans. They must be newline-terminated, name the expected
   session, carry no excluded internal-event flag, and contain a string
@@ -101,12 +102,16 @@ Each candidate occupies two lines:
 - `DisplayID` is reused. When short IDs collide, the shortest unique
   prefix is used. When the provider and raw ID also collide, the
   shortest unique parent-directory suffix of the log path is appended;
-  if the directories are identical, the file basename is used.
+  if the directories are identical, the file basename is used. If the
+  shortened basename still collides, a deterministic short
+  `SessionKey` fingerprint (`#` plus a SHA-256 prefix) is used and grown
+  until unique.
 - Relative times are `たった今`, `N分前`, `N時間前`, `昨日`, `N日前`,
   `N週間前`, `Nか月前` or `N年前`.
 - At narrow widths the second line keeps the update time and then the
   path discriminator for duplicated raw IDs, dropping the project or
-  redundant ID first. The title line is always preserved first.
+  redundant ID first. The path discriminator is never dropped, because
+  it is the only visible difference for duplicated raw IDs.
 - `d` opens a detail view with the full UUID, cwd, log path, mode and
   absolute update time. The detail view scrolls with the arrow keys so
   every field remains reachable on short screens.

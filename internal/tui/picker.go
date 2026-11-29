@@ -571,12 +571,9 @@ func fitSecondLine(project, updated, id, extra string, width int) string {
 			{updated, combined},
 			{project, updated, extra},
 			{updated, extra},
-			{project, updated},
-			{updated, id},
 			{combined},
-			{updated},
+			{id, extra},
 			{extra},
-			{id},
 		}
 	}
 	for _, parts := range candidates {
@@ -594,7 +591,12 @@ func fitSecondLine(project, updated, id, extra string, width int) string {
 			return joined
 		}
 	}
-	for _, part := range []string{combined, updated, project, id, extra} {
+	if extra != "" {
+		// The path label is the only field that can tell duplicated raw IDs
+		// apart, so never drop it for an unrelated field.
+		return ansi.Truncate(extra, width, "…")
+	}
+	for _, part := range []string{combined, updated, project, id} {
 		if part != "" {
 			return ansi.Truncate(part, width, "…")
 		}
@@ -743,8 +745,41 @@ func pathDiscriminators(sessions []domain.SessionInfo) []string {
 				labels[index] = shortPathBase(sessions[index].Path)
 			}
 		}
+		uniqueDiscriminators(labels, sessions, indices)
 	}
 	return labels
+}
+
+// uniqueDiscriminators checks the shortened labels themselves. If a path
+// basename truncation still collides, replace the colliding labels with a
+// deterministic SessionKey fingerprint and grow it until unique.
+func uniqueDiscriminators(labels []string, sessions []domain.SessionInfo, indices []int) {
+	for length := 8; length <= 64; length += 4 {
+		counts := map[string]int{}
+		for _, index := range indices {
+			counts[labels[index]]++
+		}
+		duplicate := false
+		for _, index := range indices {
+			if counts[labels[index]] <= 1 {
+				continue
+			}
+			duplicate = true
+			labels[index] = "#" + sessionFingerprint(sessions[index], length)
+		}
+		if !duplicate {
+			return
+		}
+	}
+}
+
+func sessionFingerprint(session domain.SessionInfo, length int) string {
+	key := string(session.Provider) + "\x00" + session.ThreadID + "\x00" + session.Path
+	revision := domain.MakeRevision(key)
+	if length > len(revision) {
+		length = len(revision)
+	}
+	return revision[:length]
 }
 
 func pathDirectories(path string) []string {

@@ -476,3 +476,34 @@ func TestCatalogInvalidatesOnFileReplacement(t *testing.T) {
 		t.Fatalf("replacement was not detected: %+v", got)
 	}
 }
+
+func TestCatalogStopsAtTailClaudeThreadMismatch(t *testing.T) {
+	root := t.TempDir()
+	session := "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	records := []map[string]any{
+		claudeRecord(session, "head user", nil),
+		{"type": "ai-title", "sessionId": session, "aiTitle": "head title"},
+	}
+	for index := 0; index < 300; index++ {
+		records = append(records, map[string]any{
+			"type":      "attachment",
+			"sessionId": session,
+			"uuid":      "attachment-" + time.Unix(int64(index), 0).Format("150405"),
+			"blob":      strings.Repeat("x", 1024),
+		})
+	}
+	records = append(records,
+		claudeRecord("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "wrong session in tail", nil),
+		map[string]any{"type": "ai-title", "sessionId": session, "aiTitle": "tail title"},
+	)
+	writeClaude(t, root, "demo", session, records)
+
+	catalog := NewCatalog("", root, nil)
+	sessions := catalog.Discover("")
+	if len(sessions) != 1 {
+		t.Fatalf("%+v", sessions)
+	}
+	if sessions[0].Title != "" {
+		t.Fatalf("tail mismatch fell back to a title: %q", sessions[0].Title)
+	}
+}

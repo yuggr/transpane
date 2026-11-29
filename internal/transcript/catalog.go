@@ -265,7 +265,9 @@ func extractClaudeTitle(file *os.File, threadID string) string {
 			firstUser = titleFromText(result.Message.Original)
 		}
 	}
-	if title := claudeTailTitle(file, threadID); title != "" {
+	if title, halted := claudeTailTitle(file, threadID); halted {
+		return ""
+	} else if title != "" {
 		return title
 	}
 	if metatitle != "" {
@@ -274,36 +276,37 @@ func extractClaudeTitle(file *os.File, threadID string) string {
 	return firstUser
 }
 
-func claudeTailTitle(file *os.File, threadID string) string {
+func claudeTailTitle(file *os.File, threadID string) (string, bool) {
 	info, err := file.Stat()
 	if err != nil {
-		return ""
+		return "", false
 	}
 	size := info.Size()
 	if size <= config.TitleReadLimit {
 		// The bounded head pass already covered the whole file.
-		return ""
+		return "", false
 	}
 	offset := size - config.TitleTailLimit
 	if offset < 0 {
 		offset = 0
 	}
 	if _, err := file.Seek(offset, io.SeekStart); err != nil {
-		return ""
+		return "", false
 	}
 	data := make([]byte, size-offset)
 	count, err := io.ReadFull(file, data)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return ""
+		return "", false
 	}
 	data = data[:count]
 	if offset > 0 {
 		newline := bytes.IndexByte(data, '\n')
 		if newline < 0 {
-			return ""
+			return "", false
 		}
 		data = data[newline+1:]
 	}
+	extractor := NewClaudeExtractor(threadID)
 	title := ""
 	for len(data) > 0 {
 		newline := bytes.IndexByte(data, '\n')
@@ -322,9 +325,15 @@ func claudeTailTitle(file *os.File, threadID string) string {
 		}
 		if cleaned, ok := claudeTitleRecord(record, threadID); ok {
 			title = cleaned
+			continue
+		}
+		// Mirror Reader.processClaudeLine in the bounded tail too. A record
+		// from another session halts the whole title scan.
+		if result := extractor.Extract(record, 0); result.Reason == "thread_mismatch" {
+			return "", true
 		}
 	}
-	return title
+	return title, false
 }
 
 // claudeTitleRecord is the single validation path for ai-title records in the

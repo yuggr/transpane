@@ -527,3 +527,47 @@ func TestPickerDetailScrollReachesAllFields(t *testing.T) {
 	}
 	assertPickerLinesFit(t, app, 40)
 }
+
+func TestPickerDisambiguatesTruncatedFilenamesWithSessionKey(t *testing.T) {
+	id := "aaaaaaaa-0000-4000-8000-000000000001"
+	cwd := "/home/u/shared"
+	updated := time.Now().Add(-time.Minute)
+	history := "legacy"
+	first := domain.SessionInfo{
+		Provider: domain.ProviderCodex, ThreadID: id,
+		Path: "/logs/rollout-2026-11-29T00-00-00-aaaaaaaa.jsonl",
+		Cwd:  &cwd, Title: "same work", HistoryMode: &history,
+		UpdatedAt: float64(updated.UnixNano()) / 1e9,
+	}
+	second := first
+	second.Path = "/logs/rollout-2026-11-29T00-00-00-bbbbbbbb.jsonl"
+	rows := buildPickerRows([]domain.SessionInfo{first, second}, time.Now())
+	if rows[0].extra == "" || rows[1].extra == "" {
+		t.Fatalf("missing discriminators: %#v", rows)
+	}
+	if rows[0].extra == rows[1].extra {
+		t.Fatalf("truncated discriminators still collide: %#v", rows)
+	}
+	if !strings.HasPrefix(rows[0].extra, "#") || !strings.HasPrefix(rows[1].extra, "#") {
+		t.Fatalf("collision was not resolved with a SessionKey fingerprint: %#v", rows)
+	}
+
+	app := pickerTestApp(t, 40, 24, []domain.SessionInfo{first, second})
+	assertPickerLinesFit(t, app, 40)
+	content := app.View().Content
+	if !strings.Contains(content, rows[0].extra) || !strings.Contains(content, rows[1].extra) {
+		t.Fatalf("40-cell view hides a discriminator: %q", content)
+	}
+}
+
+func TestFitSecondLineNeverDropsPathDiscriminator(t *testing.T) {
+	extra := "…/very-long-project-directory"
+	got := fitSecondLine("project", "1分前", "12345678…", extra, 40)
+	if !strings.Contains(got, extra) {
+		t.Fatalf("path discriminator dropped: %q", got)
+	}
+	narrow := fitSecondLine("project", "1分前", "12345678…", "…/project-a", 12)
+	if !strings.Contains(narrow, "project-a") {
+		t.Fatalf("narrow line lost the path discriminator: %q", narrow)
+	}
+}
