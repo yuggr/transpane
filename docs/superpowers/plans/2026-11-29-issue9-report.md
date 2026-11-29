@@ -206,7 +206,7 @@ A internal/tui/view.go
 | PTY 描画・操作（40/60/80/120 セル、20 行） | PASS（原文・status・body 表示、`q` で終了コード 0） |
 | PTY picker（80 セル） | PASS（選択見出し表示、`q` で終了コード 0） |
 | PTY キー操作（`o` 原文切替、End、`q`） | PASS |
-| GitHub Actions `test` / `race` / `build`（PR #15） | PASS（run `46270685878`） |
+| GitHub Actions `test` / `race` / `build`（PR #15） | PASS（PR の最新 run） |
 
 PTY は `github.com/creack/pty` 等の追加依存を入れず、Python の `pty` + `TIOCSWINSZ` で実行した。実端末での目視による CJK セル幅・リサイズの最終確認は NOT RUN（既存の描画単体テストと PTY で代替）。G26（実 Codex/Claude/PLaMo）は本 Issue の対象外であり、従来どおり NOT RUN。
 
