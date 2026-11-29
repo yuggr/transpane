@@ -84,6 +84,7 @@ func (m *Monitor) shutdown() {
 	_ = m.client.Close()
 	_ = m.cache.Close()
 }
+
 func (m *Monitor) handleReaderResponse(response readerResponse) {
 	if response.generation != m.generation {
 		return

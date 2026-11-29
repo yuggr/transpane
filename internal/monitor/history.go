@@ -62,6 +62,7 @@ func (m *Monitor) maybeStartHistory() {
 	m.historyPending--
 	m.startHistory()
 }
+
 func (m *Monitor) prependViews(messages []domain.Message) {
 	added := []*View{}
 	for _, message := range messages {

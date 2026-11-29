@@ -17,6 +17,7 @@ func (m *Monitor) collect() []View {
 	}
 	return views
 }
+
 func (m *Monitor) pollTick() {
 	if m.state != stateWatching || m.stopped || m.reader == nil || m.readerBusy {
 		return
