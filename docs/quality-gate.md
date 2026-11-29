@@ -44,7 +44,7 @@ Omen と gocognit は計測値が一致しない。gocognit は無名関数（cl
 |---|---|
 | gocognit >15 の本番関数 | 6（下表） |
 | gocyclo >15 の本番関数 | 5 |
-| funlen >50 文の本番関数 | 0 |
+| funlen >50 文の本番関数 | 1（`(*App).handlePickerKey`、61 文） |
 | nestif（min 5）の本番関数 | 0（採用せず。gocognit と重複するため） |
 | depguard 違反 | 0 |
 
@@ -108,6 +108,10 @@ mise run quality:advisory
 - 重複は Omen `clones` の診断（§5）でレビューする。golangci-lint の `dupl` は
   既存重複に対して同じ情報を二重に出すため採用しない。
 - 警告は GitHub Actions の Job Summary に出力する。
+
+baseline 時点の警告は gocyclo 5 件、funlen 1 件、400 行超 3 件。警告には
+機械的な Ratchet を設けず、新規の悪化をレビューで判断する。gocyclo/funlen は
+関数行が同じでも `uniq-by-line: false` により両方が表示される。
 
 `issues.uniq-by-line: false` を必須・警告の両設定に置き、同一関数行の gocognit と
 gocyclo/funlen が互いを隠さないようにしている。

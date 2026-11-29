@@ -1,0 +1,239 @@
+# Issue #10 保守性 Quality Gate・継続的診断レポート
+
+STATUS: PARTIAL（独立レビュー・CI・PR 作成待ち。完了時に更新する）
+
+- BASE: `de21a24451901609051e40874a9915ed145a9296`（PR #15 マージ後の main。PR #15 は 2026-11-29T15:01:45Z に merged）
+- 作業ブランチ: `ci/issue-10-quality-gate`
+- 実装 HEAD: `50762d6`（本レポートのコミット前）
+- PR: 作成後に追記
+
+## 1. 計測方法・ツール
+
+#9 と同じ Omen 5.1.0 の計測方法を再利用した。Omen と gocognit の値は一致しない
+ため、必須検査は gocognit、base/head 診断は Omen と役割を分けた。
+
+| ツール | バージョン | 固定方法 |
+|---|---|---|
+| Go | 1.27.4 | `mise.toml` |
+| golangci-lint | 2.15.0 | `mise.toml` |
+| Omen | 5.1.0 | `mise.toml` の `github:panbanda/omen = "omen-v5.1.0"` |
+| govulncheck | v1.10.0 | `mise.toml` |
+
+再現コマンド:
+
+```sh
+mise install
+mise run check
+mise run quality:advisory
+mise run quality:selftest
+BASE_REF=origin/main mise run quality:diagnose
+```
+
+## 2. Baseline（最新 main の再計測）
+
+#9 の値と一致した（最大 15、p95 12、合計 1580、438 関数、最大 559 行、>15 は 0）。
+
+### Omen 5.1.0
+
+| 指標 | 値 |
+|---|---:|
+| 関数数 | 438 |
+| 最大認知的複雑度 | 15 |
+| p95 / p90 / p50 | 12 / 9 / 2 |
+| 合計認知的複雑度 | 1580 |
+| 認知的複雑度 >15 | 0 |
+| 最大ファイル行数 | 559（`internal/transcript/discover.go`） |
+| 400 行超 / 600 行超 | 3 / 0 |
+| 重複グループ / 重複行 | 1 / 9 |
+
+### golangci-lint 2.15.0
+
+| 指標 | 実測 | 扱い |
+|---|---:|---|
+| gocognit >15 | 6 | 必須。範囲付き baseline で維持を許可 |
+| gocyclo >15 | 5 | 警告 |
+| funlen >50 文 | 1（`handlePickerKey` 61 文） | 警告 |
+| nestif（min 5） | 0 | 不採用（gocognit と重複） |
+| depguard 違反 | 0 | 必須 |
+
+gocognit の既存超過:
+
+| ファイル | 関数 | 値 | 許可範囲 |
+|---|---|---:|---|
+| `internal/monitor/worker.go` | `(*Monitor).translationLoop` | 16 | 16 |
+| `internal/monitor/worker.go` | `(*Monitor).translateSegment` | 16 | 16 |
+| `internal/protection/split.go` | `SplitProtected` | 38 | 16–38 |
+| `internal/transcript/discover.go` | `discoverCodex` | 43 | 16–43 |
+| `internal/transcript/reader.go` | `(*Reader).scanFile` | 16 | 16 |
+| `internal/tui/markup.go` | `markdownCodeLines` | 19 | 16–19 |
+
+Omen の `discoverCodex` は 8、gocognit は 43。gocognit が closure の分岐を外側の
+関数へ加算するためで、この差を前提に baseline を分けた。
+
+## 3. 閾値と根拠
+
+| 検査 | 閾値 | 必須/警告 | 根拠 |
+|---|---|---|---|
+| gocognit | >15 で失敗 | 必須 | Issue の第一候補。既存超過は 6 関数のみで、値の範囲を限定した baseline で維持・改善を許可し、悪化と新規超過を失敗させる |
+| 循環的複雑度 | >15 で警告 | 警告 | 既存 5 関数が超過。必須化すると #9 の再リファクタリングが必要になり対象外 |
+| 関数長 | >50 文で警告 | 警告 | 既存 1 関数（61 文）。必須化は同様に対象外 |
+| ファイル行数 | >400 警告 / >600 設計レビュー | 警告 | 既存 3 ファイルが 400 超、最大 559。600 超は 0 |
+| 依存境界 | depguard 違反で失敗 | 必須 | 設計書 §4 の一方向依存のうち現状成立する境界 |
+| 重複 | Omen clones でレビュー | 診断 | dupl は同じ情報を二重に出すため不採用 |
+| 深いネスト | 不採用 | — | min 5 で 0 件、gocognit と重複 |
+| 既存 lint | 維持 | 必須 | bodyclose, contextcheck, errorlint, gosec, nolintlint, sqlclosecheck, standard |
+| 既存テスト・安全性 | 維持 | 必須 | test / race / fuzz / vuln / build / fmt |
+
+Ratchet は独自比較ツールを作らず、golangci-lint の `linters.exclusions.rules` に
+値の範囲を書く方式にした。範囲内（現在値以下）は通り、範囲外・新規関数は失敗する。
+既存超過が 6 件あるため Issue の Ratchet 要件に従い、この最小の baseline 方式を
+採用した。Omen の集計値は診断のみで、増加しても失敗させない。
+
+## 4. 必須と警告の分離
+
+| 経路 | コマンド | 検出時の終了コード |
+|---|---|---|
+| 必須 lint | `mise run check` / `golangci-lint run ./...` | 1（違反）、0（正常） |
+| 警告 lint | `mise run quality:advisory` | 0（警告ありでも）。ツール異常のみ非ゼロ |
+| ファイル行数 | `scripts/quality/file-lines.sh` | 0（警告ありでも）。スキャン失敗は 2 |
+| 診断 | `mise run quality:diagnose` | 0（値の増加でも）。計測失敗は 2 |
+| 検出自証 | `mise run quality:selftest` | 0（全検査 PASS）。失敗は 1 |
+
+`issues.uniq-by-line: false` を必須・警告の両設定に置き、同じ関数行の gocognit と
+gocyclo/funlen が互いを隠さないようにした。
+
+## 5. 検出能力の実証（合成コード）
+
+`mise run quality:selftest`: **27/27 PASS**（実行 13.7 秒）。
+
+| ケース | 結果 |
+|---|---|
+| 新規 gocognit 超過 | 検出（失敗） |
+| 関数宣言行を変えず本体だけ 15→17 | 検出 |
+| 変更していないファイルの違反 | 検出 |
+| 正常ファイルの移動 | 偽陽性なし |
+| 違反ファイルの移動 | 検出継続 |
+| 通常関数の改名 | 偽陽性なし |
+| baseline 関数の改名 | 失敗（baseline 更新が必要であることを確認） |
+| 15 以下の正常追加 | 通過 |
+| baseline の維持（20） | 通過 |
+| baseline の改善（20→17） | 通過 |
+| baseline の悪化（20→21） | 検出 |
+| depguard 許可方向 | 通過 |
+| depguard 違反方向（domain→cli） | 検出 |
+| gocyclo / funlen の警告 | 検出、wrapper は終了コード 0 |
+| 400 行 / 600 行 | 警告 / 設計レビューを分離、終了コード 0 |
+| Omen バージョン不一致 | FAILED、終了コード 2 |
+| Omen 実行失敗 | FAILED、値を作らない、終了コード 2 |
+| 変更リスク計測不能 | NOT MEASURED、終了コード 0 |
+
+## 6. Job Summary 例
+
+base/head 診断（`BASE_REF=origin/main mise run quality:diagnose`）:
+
+```markdown
+## Maintainability diagnostics (Omen)
+Scope: production Go in `cmd/` and `internal/`; `_test.go`, Python, testdata and generated code are excluded.
+
+| Metric | Base | Head | Delta |
+|---|---:|---:|---:|
+| Cognitive max | 15 | 15 | 0 |
+| Cognitive p95 | 12 | 12 | 0 |
+| Cognitive total | 1580 | 1580 | 0 |
+| Functions | 438 | 438 | 0 |
+| Functions >15 | 0 | 0 | 0 |
+| Max file lines | 559 | 559 | 0 |
+| Files >400 lines | 3 | 3 | 0 |
+| Files >600 lines | 0 | 0 | 0 |
+| Clone groups | 1 | 1 | 0 |
+| Duplicated lines | 9 | 9 | 0 |
+| Change risk | — | medium (0.53) | — |
+```
+
+警告（`GITHUB_STEP_SUMMARY=... mise run quality:advisory`）には、gocyclo 5 件、
+funlen 1 件、400 行超 3 件が出力され、終了コードは 0 だった。
+
+## 7. 実行時間
+
+| 検査 | 時間 |
+|---|---:|
+| `mise run check`（キャッシュ済み） | 1.71 s |
+| `mise run race`（キャッシュ済み） | 0.98 s |
+| `mise run fuzz`（5 target × 30s） | 156.19 s |
+| `mise run vuln` | 8.29 s |
+| `mise run build` | 2.55 s |
+| `mise run quality:advisory` | 1.68 s（lint 単体 0.51 s） |
+| `mise run quality:selftest` | 13.7 s |
+| `mise run quality:diagnose`（Omen キャッシュ済み） | 0.29 s |
+
+## 8. 変更ファイル
+
+```text
+A .github/CODEOWNERS
+M .github/workflows/check.yml
+A .golangci-advisory.yml
+M .golangci.yml
+A AGENTS.md
+A docs/quality-gate.md
+M mise.toml
+A scripts/quality/diagnose.sh
+A scripts/quality/file-lines.sh
+A scripts/quality/lint-advisory.sh
+A scripts/quality/omen_report.py
+A scripts/quality/selftest.py
+```
+
+本番 Go コードの変更はない。テストの追加・期待値変更もない。
+
+## 9. 受入条件
+
+| 受入条件 | 結果 | 根拠 |
+|---|---|---|
+| baseline・計測方法・バージョン・閾値の根拠 | PASS | §1–§3 |
+| 既存 mise / golangci-lint / CI を再利用しローカル再現 | PASS | mise タスクと CI step。§1 のコマンド |
+| 新規超過・既存超過の悪化・変更行以外の違反を合成例で検出 | PASS | §5。未達条件なし |
+| 既存負債の維持・改善、正常追加で不要に失敗しない | PASS | §5 の baseline 維持・改善、正常追加。実 baseline 6 件も通過 |
+| 警告と必須の違いを終了コード・報告に反映 | PASS | §4、§6。quality job は警告で失敗しない |
+| PR ごとの診断結果・変更リスク、利用不能・計測失敗の明示 | PASS（ローカル） | §5、§6。CI は PR 作成後に確認 |
+| 品質ゲート・lint 抑制・baseline 変更のレビュー運用と承認境界 | PASS | `docs/quality-gate.md` §7、`CODEOWNERS`。強制は required checks 未設定のため未適用 |
+| 既存テスト・race・静的解析・脆弱性・fmt・ビルド・CI 維持 | PASS（ローカル） | 下記 §10。CI は PR 作成後に確認 |
+| マージ阻止の実効性を required checks と区別して報告 | PASS | §11 |
+| 無関係なアプリ変更・過剰な検査・独自品質管理基盤なし | PASS | Go コード変更なし。既存ツールの設定と小さな wrapper のみ |
+
+## 10. ローカル検証結果
+
+| 検査 | 結果 |
+|---|---|
+| `mise run check` | PASS（0 issues、全パッケージ） |
+| `mise run race` | PASS |
+| `mise run fuzz` | PASS（5 target） |
+| `mise run vuln` | PASS（No vulnerabilities found） |
+| `mise run build` | PASS（CGO_ENABLED=0、linux/amd64） |
+| `golangci-lint fmt --diff` | PASS（差分なし） |
+| `go mod verify` | PASS |
+| `git diff --check` | PASS |
+| `uv run pytest -q`（既存 Python oracle） | PASS（219 passed） |
+| `mise run quality:selftest` | PASS（27/27） |
+| `mise run quality:diagnose` | PASS（Status: OK） |
+
+## 11. CI・required checks
+
+- CI: `test`（必須 lint / test / fmt / vuln）、`quality`（警告 + 自証）、
+  `diagnostics`（Omen）、`race`、`build`。すべて `permissions: contents: read`。
+  secrets と write 権限を使わず、`pull_request_target` も使わない。
+- main の Ruleset `protect main` は deletion / non-fast-forward / pull request を
+  必須にするが、**required status checks は未設定**（2026-11-30 確認）。
+- したがって CI 失敗は現状マージを強制阻止しない。`test` / `quality` / `race` /
+  `build` を required checks に追加する案を提示するが、管理設定は変更しない。
+- `diagnostics` は必須候補に含めない（値の増加で止めないため）。
+- 独立レビューと CI の最終結果は PR に記録する。
+
+## 12. 残存リスク・制約
+
+- gocognit と Omen の値は一致しない。必須は gocognit、診断は Omen。
+- gocognit baseline は関数名照合。baseline 関数の改名は baseline 更新が必要。
+- 変更リスクは git 履歴依存。履歴なしでは NOT MEASURED。
+- required checks 未設定のため、現状の CI はマージを強制阻止しない。
+- Omen は GitHub Release の linux x86_64 バイナリを mise で固定する。他の
+  プラットフォームでの診断は未検証。
+- 実端末での目視・実 Codex/Claude/PLaMo の end-to-end は Issue #10 の対象外で NOT RUN。
