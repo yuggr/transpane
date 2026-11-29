@@ -187,19 +187,16 @@ func (r *Reader) scanFile(file *os.File) ([]domain.IndexEntry, *string, error) {
 		if count > 0 {
 			lines, oversized := r.splitter.feed(buffer[:count])
 			r.stats.OversizedLines += oversized
-			for _, line := range lines {
-				message, changed := r.processLine(line.offset, line.raw, &r.stats)
-				if changed != nil && threadChanged == nil {
-					threadChanged = changed
+			changed := r.processBatch(lines, &r.stats, func(message *domain.Message, line rawLine) {
+				entry := makeEntry(message, int64(len(line.raw)))
+				if r.provider == domain.ProviderClaude {
+					appendScanEntry(&entries, positions, entry)
+				} else {
+					entries = append(entries, entry)
 				}
-				if message != nil {
-					entry := makeEntry(message, int64(len(line.raw)))
-					if r.provider == domain.ProviderClaude {
-						appendScanEntry(&entries, positions, entry)
-					} else {
-						entries = append(entries, entry)
-					}
-				}
+			})
+			if changed != nil && threadChanged == nil {
+				threadChanged = changed
 			}
 		}
 		if errors.Is(err, io.EOF) {
@@ -209,6 +206,22 @@ func (r *Reader) scanFile(file *os.File) ([]domain.IndexEntry, *string, error) {
 			return nil, threadChanged, err
 		}
 	}
+}
+
+// processBatch applies processLine to each line and reports the first thread
+// change in the batch. collected is called for every extracted message.
+func (r *Reader) processBatch(lines []rawLine, stats *ScanStats, collected func(*domain.Message, rawLine)) *string {
+	var threadChanged *string
+	for _, line := range lines {
+		message, changed := r.processLine(line.offset, line.raw, stats)
+		if changed != nil && threadChanged == nil {
+			threadChanged = changed
+		}
+		if message != nil {
+			collected(message, line)
+		}
+	}
+	return threadChanged
 }
 
 func appendScanEntry(entries *[]domain.IndexEntry, positions map[string]int, entry domain.IndexEntry) {
@@ -303,17 +316,10 @@ func (r *Reader) Poll() PollResult {
 	stats.OversizedLines += oversized
 	messages := []domain.Message{}
 	entries := []domain.IndexEntry{}
-	var threadChanged *string
-	for _, line := range lines {
-		message, changed := r.processLine(line.offset, line.raw, &stats)
-		if changed != nil && threadChanged == nil {
-			threadChanged = changed
-		}
-		if message != nil {
-			messages = append(messages, *message)
-			entries = append(entries, makeEntry(message, int64(len(line.raw))))
-		}
-	}
+	threadChanged := r.processBatch(lines, &stats, func(message *domain.Message, line rawLine) {
+		messages = append(messages, *message)
+		entries = append(entries, makeEntry(message, int64(len(line.raw))))
+	})
 	return PollResult{
 		Messages:        messages,
 		Entries:         entries,

@@ -101,48 +101,64 @@ func (c *Cache) initialize() {
 		return
 	}
 	c.initialized = true
+	if !c.ensureDirectory() {
+		return
+	}
+	if !c.ensureDBFile() {
+		return
+	}
+	c.openDatabase()
+}
+
+func (c *Cache) ensureDirectory() bool {
 	directory := filepath.Dir(c.path)
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		c.disable("キャッシュを利用できません")
-		return
+		return false
 	}
 	dirInfo, err := os.Stat(directory)
 	if err != nil || !dirInfo.IsDir() {
 		c.disable("キャッシュを利用できません")
-		return
+		return false
 	}
 	if dirInfo.Mode().Perm()&0o077 != 0 {
 		c.disable("キャッシュディレクトリの権限が広すぎます")
-		return
+		return false
 	}
+	return true
+}
 
+func (c *Cache) ensureDBFile() bool {
 	info, err := os.Lstat(c.path)
 	switch {
 	case err == nil:
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			c.disable("キャッシュDBの権限が広すぎます")
-			return
+			return false
 		}
 		if info.Mode().Perm()&0o077 != 0 {
 			c.disable("キャッシュDBの権限が広すぎます")
-			return
+			return false
 		}
 	case os.IsNotExist(err):
 		file, createErr := os.OpenFile(c.path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 		if createErr != nil {
 			c.disable("キャッシュを利用できません")
-			return
+			return false
 		}
 		_ = file.Close()
 		if chmodErr := os.Chmod(c.path, 0o600); chmodErr != nil {
 			c.disable("キャッシュを利用できません")
-			return
+			return false
 		}
 	default:
 		c.disable("キャッシュを利用できません")
-		return
+		return false
 	}
+	return true
+}
 
+func (c *Cache) openDatabase() {
 	db, err := sql.Open("sqlite", sqliteDSN(c.path))
 	if err != nil {
 		c.disable("キャッシュを利用できません")

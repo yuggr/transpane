@@ -136,22 +136,7 @@ func highlightInlineCode(line, open string) string {
 	if len(runs) == 0 {
 		return line
 	}
-	// next[i] is the nearest later unescaped run with the same delimiter
-	// length. Computing it once keeps pathological lines linear.
-	next := make([]int, len(runs))
-	last := map[int]int{}
-	for index := len(runs) - 1; index >= 0; index-- {
-		next[index] = -1
-		run := runs[index]
-		if run.escaped {
-			continue
-		}
-		length := run.end - run.start
-		if later, ok := last[length]; ok {
-			next[index] = later
-		}
-		last[length] = index
-	}
+	next := inlineCodeClosers(runs)
 
 	var builder strings.Builder
 	used := make([]bool, len(runs))
@@ -173,7 +158,7 @@ func highlightInlineCode(line, open string) string {
 		}
 		closeRun := runs[closeIndex]
 		content := line[run.end:closeRun.start]
-		if content == "" || strings.HasPrefix(content, " ") || strings.HasSuffix(content, " ") {
+		if !validInlineCodeContent(content) {
 			// Ambiguous span: keep the opening delimiter literal and let the
 			// closing run be considered as a later opener.
 			builder.WriteString(line[written:run.end])
@@ -191,4 +176,28 @@ func highlightInlineCode(line, open string) string {
 	}
 	builder.WriteString(line[written:])
 	return builder.String()
+}
+
+// inlineCodeClosers maps each run to the nearest later unescaped run with the
+// same delimiter length. Computing it once keeps pathological lines linear.
+func inlineCodeClosers(runs []backtickRun) []int {
+	next := make([]int, len(runs))
+	last := map[int]int{}
+	for index := len(runs) - 1; index >= 0; index-- {
+		next[index] = -1
+		run := runs[index]
+		if run.escaped {
+			continue
+		}
+		length := run.end - run.start
+		if later, ok := last[length]; ok {
+			next[index] = later
+		}
+		last[length] = index
+	}
+	return next
+}
+
+func validInlineCodeContent(content string) bool {
+	return content != "" && !strings.HasPrefix(content, " ") && !strings.HasSuffix(content, " ")
 }

@@ -110,17 +110,7 @@ func (p textPattern) find(text string) []span {
 			break
 		}
 		start := search + location[0]
-		valid := true
-		if p.startBoundary && !pythonBoundary(text, start) {
-			valid = false
-		}
-		if valid && p.context != nil && start > 0 {
-			previous, _ := utf8.DecodeLastRuneInString(text[:start])
-			if p.context(previous) {
-				valid = false
-			}
-		}
-		if valid {
+		if p.validStart(text, start) {
 			if end, ok := p.matchFrom(text, start); ok {
 				found = append(found, span{start: start, end: end})
 				search = end
@@ -134,6 +124,17 @@ func (p textPattern) find(text string) []span {
 		search = start + size
 	}
 	return found
+}
+
+func (p textPattern) validStart(text string, start int) bool {
+	if p.startBoundary && !pythonBoundary(text, start) {
+		return false
+	}
+	if p.context != nil && start > 0 {
+		previous, _ := utf8.DecodeLastRuneInString(text[:start])
+		return !p.context(previous)
+	}
+	return true
 }
 
 var secretPatterns = []textPattern{

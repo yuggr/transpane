@@ -178,19 +178,21 @@ func extractCodexTitle(file *os.File, threadID string) string {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return ""
 	}
-	reader := newLineReader(file)
+	title, halted := scanCodexTitleHead(newLineReader(file), threadID)
+	if halted {
+		return ""
+	}
+	return title
+}
+
+func scanCodexTitleHead(reader *lineReader, threadID string) (string, bool) {
 	mode := HistoryModeLegacy
 	extractor := NewExtractor(threadID, mode)
 	consumed := 0
 	lines := 0
-	for consumed < config.TitleReadLimit && lines < config.TitleMaxLines {
-		line, complete, err := reader.readLine(config.TitleReadLimit - consumed)
-		if err != nil || len(line) == 0 {
-			break
-		}
-		consumed += len(line)
-		lines++
-		if !complete {
+	for {
+		line, ok := nextTitleRecord(reader, &consumed, &lines)
+		if !ok {
 			break
 		}
 		record, ok := DecodeObject(line)
@@ -198,72 +200,73 @@ func extractCodexTitle(file *os.File, threadID string) string {
 			continue
 		}
 		if record["type"] == "session_meta" {
-			payload, _ := record["payload"].(map[string]any)
-			if payload == nil {
-				continue
+			updated, halt, handled := codexTitleMode(record, threadID, mode)
+			if halt {
+				return "", true
 			}
-			// Mirror Reader.processSessionMeta: an ID mismatch or an
-			// unsupported history mode halts the session.
-			if seen, ok := payload["id"].(string); ok && seen != "" && seen != threadID {
-				return ""
+			if handled {
+				mode = updated
+				extractor = NewExtractor(threadID, mode)
 			}
-			parsed, parseErr := ParseHistoryMode(payload["history_mode"])
-			if parseErr != nil {
-				return ""
-			}
-			mode = parsed
-			extractor = NewExtractor(threadID, mode)
 			continue
 		}
-		result := extractor.Extract(record, 0)
-		if result.Message != nil && result.Message.Kind == domain.MessageKindUser {
-			if title := titleFromText(result.Message.Original); title != "" {
-				return title
-			}
+		if title := codexMessageTitle(extractor, record); title != "" {
+			return title, false
 		}
 	}
-	return ""
+	return "", false
+}
+
+// nextTitleRecord returns one complete line within the 256 KiB and line-count
+// limits. It stops at the same boundaries as the reader's head scan.
+func nextTitleRecord(reader *lineReader, consumed, lines *int) ([]byte, bool) {
+	if *consumed >= config.TitleReadLimit || *lines >= config.TitleMaxLines {
+		return nil, false
+	}
+	line, complete, err := reader.readLine(config.TitleReadLimit - *consumed)
+	if err != nil || len(line) == 0 {
+		return nil, false
+	}
+	*consumed += len(line)
+	(*lines)++
+	if !complete {
+		return nil, false
+	}
+	return line, true
+}
+
+// codexTitleMode mirrors Reader.processSessionMeta: an ID mismatch or an
+// unsupported history mode halts the session.
+func codexTitleMode(record map[string]any, threadID string, current HistoryMode) (HistoryMode, bool, bool) {
+	payload, _ := record["payload"].(map[string]any)
+	if payload == nil {
+		return current, false, false
+	}
+	if seen, ok := payload["id"].(string); ok && seen != "" && seen != threadID {
+		return current, true, true
+	}
+	parsed, err := ParseHistoryMode(payload["history_mode"])
+	if err != nil {
+		return current, true, true
+	}
+	return parsed, false, true
+}
+
+func codexMessageTitle(extractor *Extractor, record map[string]any) string {
+	result := extractor.Extract(record, 0)
+	if result.Message == nil || result.Message.Kind != domain.MessageKindUser {
+		return ""
+	}
+	return titleFromText(result.Message.Original)
 }
 
 func extractClaudeTitle(file *os.File, threadID string) string {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return ""
 	}
-	reader := newLineReader(file)
-	extractor := NewClaudeExtractor(threadID)
-	consumed := 0
-	lines := 0
-	metatitle := ""
-	firstUser := ""
-	for consumed < config.TitleReadLimit && lines < config.TitleMaxLines {
-		line, complete, err := reader.readLine(config.TitleReadLimit - consumed)
-		if err != nil || len(line) == 0 {
-			break
-		}
-		consumed += len(line)
-		lines++
-		if !complete {
-			break
-		}
-		record, ok := DecodeObject(line)
-		if !ok {
-			continue
-		}
-		if record["type"] == "ai-title" {
-			if title, ok := claudeTitleRecord(record, threadID); ok {
-				metatitle = title
-			}
-			continue
-		}
-		result := extractor.Extract(record, 0)
-		// Mirror Reader.processClaudeLine: a record from another session
-		// halts extraction and no later record may supply a title.
-		if result.Reason == "thread_mismatch" {
-			return ""
-		}
-		if firstUser == "" && result.Message != nil && result.Message.Kind == domain.MessageKindUser {
-			firstUser = titleFromText(result.Message.Original)
-		}
+	metatitle, firstUser, halted := scanClaudeTitleHead(newLineReader(file), threadID)
+	if halted {
+		return ""
 	}
 	if title, halted := claudeTailTitle(file, threadID); halted {
 		return ""
@@ -276,36 +279,85 @@ func extractClaudeTitle(file *os.File, threadID string) string {
 	return firstUser
 }
 
+func scanClaudeTitleHead(reader *lineReader, threadID string) (metatitle, firstUser string, halted bool) {
+	extractor := NewClaudeExtractor(threadID)
+	consumed := 0
+	lines := 0
+	for {
+		line, ok := nextTitleRecord(reader, &consumed, &lines)
+		if !ok {
+			break
+		}
+		record, ok := DecodeObject(line)
+		if !ok {
+			continue
+		}
+		if record["type"] == "ai-title" {
+			metatitle = updateClaudeMetaTitle(record, threadID, metatitle)
+			continue
+		}
+		result := extractor.Extract(record, 0)
+		// Mirror Reader.processClaudeLine: a record from another session
+		// halts extraction and no later record may supply a title.
+		if result.Reason == "thread_mismatch" {
+			return "", "", true
+		}
+		if firstUser == "" && result.Message != nil && result.Message.Kind == domain.MessageKindUser {
+			firstUser = titleFromText(result.Message.Original)
+		}
+	}
+	return metatitle, firstUser, false
+}
+
+func updateClaudeMetaTitle(record map[string]any, threadID, current string) string {
+	if title, ok := claudeTitleRecord(record, threadID); ok {
+		return title
+	}
+	return current
+}
+
 func claudeTailTitle(file *os.File, threadID string) (string, bool) {
+	data, ok := readClaudeTail(file)
+	if !ok {
+		return "", false
+	}
+	return claudeTailRecords(data, threadID)
+}
+
+func readClaudeTail(file *os.File) ([]byte, bool) {
 	info, err := file.Stat()
 	if err != nil {
-		return "", false
+		return nil, false
 	}
 	size := info.Size()
 	if size <= config.TitleReadLimit {
 		// The bounded head pass already covered the whole file.
-		return "", false
+		return nil, false
 	}
 	offset := size - config.TitleTailLimit
 	if offset < 0 {
 		offset = 0
 	}
 	if _, err := file.Seek(offset, io.SeekStart); err != nil {
-		return "", false
+		return nil, false
 	}
 	data := make([]byte, size-offset)
 	count, err := io.ReadFull(file, data)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return "", false
+		return nil, false
 	}
 	data = data[:count]
 	if offset > 0 {
 		newline := bytes.IndexByte(data, '\n')
 		if newline < 0 {
-			return "", false
+			return nil, false
 		}
 		data = data[newline+1:]
 	}
+	return data, true
+}
+
+func claudeTailRecords(data []byte, threadID string) (string, bool) {
 	extractor := NewClaudeExtractor(threadID)
 	title := ""
 	for len(data) > 0 {
