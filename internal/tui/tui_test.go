@@ -32,6 +32,7 @@ func makeView(id, text string, kind domain.MessageKind, state domain.Translation
 
 func newTestApp() *App {
 	app := New(context.Background(), config.Config{}, nil, "", nil)
+	app.styles = newDisplayStyles(true)
 	app.width = 100
 	app.height = 30
 	app.viewport.SetWidth(100)

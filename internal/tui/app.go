@@ -51,6 +51,7 @@ type App struct {
 	width           int
 	height          int
 	viewport        viewport.Model
+	styles          displayStyles
 	views           []monitor.View
 	index           map[domain.MessageKey]int
 	ranges          []messageRange
@@ -83,6 +84,7 @@ func New(ctx context.Context, cfg config.Config, initial *domain.SessionInfo, cw
 		width:      80,
 		height:     24,
 		viewport:   vp,
+		styles:     newDisplayStyles(colorEnabled()),
 		index:      map[domain.MessageKey]int{},
 		catalog:    transcript.NewCatalog(cfg.SessionsRoot, cfg.ClaudeProjectsRoot, source),
 		autoScroll: true,
@@ -370,22 +372,10 @@ func wrapDisplayLine(line string, width int) []string {
 	return strings.Split(wrapped, "\n")
 }
 
-func wrapDisplayText(text string, width int) []string {
-	physical := strings.Split(text, "\n")
-	lines := []string{}
-	for _, line := range physical {
-		lines = append(lines, wrapDisplayLine(line, width)...)
-	}
-	if len(lines) == 0 {
-		return []string{""}
-	}
-	return lines
-}
-
 func (a *App) layoutLines() (status, footer []string) {
 	width := a.contentWidth()
-	status = wrapDisplayLine(a.statusText(), width)
-	footer = wrapDisplayLine(a.footerView(), width)
+	status = a.styles.barLines(a.statusText(), width)
+	footer = a.styles.barLines(a.footerView(), width)
 	maxAux := a.height - 1
 	if maxAux < 0 {
 		maxAux = 0
@@ -452,6 +442,10 @@ func (a *App) restoreAnchor(key domain.MessageKey, inner int) {
 
 func (a *App) buildContent() string {
 	width := a.contentWidth()
+	margin := displayMargin(width)
+	indent := bodyIndent(width)
+	headerWidth := max(width-2*margin, 1)
+	bodyWidth := max(headerWidth-indent, 1)
 	lines := []string{}
 	a.ranges = nil
 	for index, view := range a.views {
@@ -459,13 +453,13 @@ func (a *App) buildContent() string {
 			lines = append(lines, "")
 		}
 		start := len(lines)
-		lines = append(lines, wrapDisplayLine(a.header(view), width)...)
+		lines = append(lines, a.styles.headerLines(a.header(view), headerWidth, margin)...)
 		body := view.DisplayText()
 		if a.originalMode {
 			body = view.Message.Original
 		}
 		body = SanitizeForDisplay(body)
-		lines = append(lines, wrapDisplayText(body, width)...)
+		lines = append(lines, a.styles.bodyLines(body, bodyWidth, margin+indent)...)
 		a.ranges = append(a.ranges, messageRange{
 			start: start,
 			end:   len(lines) - 1,
