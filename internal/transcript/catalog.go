@@ -188,7 +188,13 @@ func extractCodexTitle(file *os.File, threadID string) string {
 func scanCodexTitleHead(reader *lineReader, threadID string) (string, bool) {
 	mode := HistoryModeLegacy
 	extractor := NewExtractor(threadID, mode)
-	for _, line := range readTitleRecords(reader) {
+	consumed := 0
+	lines := 0
+	for {
+		line, ok := nextTitleRecord(reader, &consumed, &lines)
+		if !ok {
+			break
+		}
 		record, ok := DecodeObject(line)
 		if !ok {
 			continue
@@ -198,11 +204,10 @@ func scanCodexTitleHead(reader *lineReader, threadID string) (string, bool) {
 			if halt {
 				return "", true
 			}
-			if !handled {
-				continue
+			if handled {
+				mode = updated
+				extractor = NewExtractor(threadID, mode)
 			}
-			mode = updated
-			extractor = NewExtractor(threadID, mode)
 			continue
 		}
 		if title := codexMessageTitle(extractor, record); title != "" {
@@ -212,25 +217,22 @@ func scanCodexTitleHead(reader *lineReader, threadID string) (string, bool) {
 	return "", false
 }
 
-// readTitleRecords returns complete lines within the title head limits. The
-// caller stops the scan at the same 256 KiB and line-count boundaries.
-func readTitleRecords(reader *lineReader) [][]byte {
-	records := [][]byte{}
-	consumed := 0
-	lines := 0
-	for consumed < config.TitleReadLimit && lines < config.TitleMaxLines {
-		line, complete, err := reader.readLine(config.TitleReadLimit - consumed)
-		if err != nil || len(line) == 0 {
-			break
-		}
-		consumed += len(line)
-		lines++
-		if !complete {
-			break
-		}
-		records = append(records, line)
+// nextTitleRecord returns one complete line within the 256 KiB and line-count
+// limits. It stops at the same boundaries as the reader's head scan.
+func nextTitleRecord(reader *lineReader, consumed, lines *int) ([]byte, bool) {
+	if *consumed >= config.TitleReadLimit || *lines >= config.TitleMaxLines {
+		return nil, false
 	}
-	return records
+	line, complete, err := reader.readLine(config.TitleReadLimit - *consumed)
+	if err != nil || len(line) == 0 {
+		return nil, false
+	}
+	*consumed += len(line)
+	*lines++
+	if !complete {
+		return nil, false
+	}
+	return line, true
 }
 
 // codexTitleMode mirrors Reader.processSessionMeta: an ID mismatch or an
@@ -279,15 +281,19 @@ func extractClaudeTitle(file *os.File, threadID string) string {
 
 func scanClaudeTitleHead(reader *lineReader, threadID string) (metatitle, firstUser string, halted bool) {
 	extractor := NewClaudeExtractor(threadID)
-	for _, line := range readTitleRecords(reader) {
+	consumed := 0
+	lines := 0
+	for {
+		line, ok := nextTitleRecord(reader, &consumed, &lines)
+		if !ok {
+			break
+		}
 		record, ok := DecodeObject(line)
 		if !ok {
 			continue
 		}
 		if record["type"] == "ai-title" {
-			if title, ok := claudeTitleRecord(record, threadID); ok {
-				metatitle = title
-			}
+			metatitle = updateClaudeMetaTitle(record, threadID, metatitle)
 			continue
 		}
 		result := extractor.Extract(record, 0)
@@ -301,6 +307,13 @@ func scanClaudeTitleHead(reader *lineReader, threadID string) (metatitle, firstU
 		}
 	}
 	return metatitle, firstUser, false
+}
+
+func updateClaudeMetaTitle(record map[string]any, threadID, current string) string {
+	if title, ok := claudeTitleRecord(record, threadID); ok {
+		return title
+	}
+	return current
 }
 
 func claudeTailTitle(file *os.File, threadID string) (string, bool) {
