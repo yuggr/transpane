@@ -1,0 +1,8 @@
+# Quality-gate changes need an explicit maintainer review.
+/.golangci.yml @yuggr
+/.golangci-advisory.yml @yuggr
+/scripts/quality/ @yuggr
+/.github/workflows/check.yml @yuggr
+/mise.toml @yuggr
+/AGENTS.md @yuggr
+/docs/quality-gate.md @yuggr
