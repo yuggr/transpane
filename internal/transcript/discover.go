@@ -87,7 +87,10 @@ func ReadCodexMeta(path string) (map[string]any, bool) {
 		return nil, false
 	}
 	defer func() { _ = file.Close() }()
-	reader := newLineReader(file)
+	return readCodexMetaHead(newLineReader(file))
+}
+
+func readCodexMetaHead(reader *lineReader) (map[string]any, bool) {
 	consumed := 0
 	for consumed < config.MetaReadLimit {
 		line, complete, err := reader.readLine(256 * 1024)
@@ -96,34 +99,48 @@ func ReadCodexMeta(path string) (map[string]any, bool) {
 		}
 		consumed += len(line)
 		if !complete && len(line) >= 256*1024 {
-			// Drain the rest of this logical line, then continue with the next.
-			for consumed < config.MetaReadLimit {
-				rest, restComplete, readErr := reader.readLine(256 * 1024)
-				if readErr != nil || len(rest) == 0 {
-					return nil, false
-				}
-				consumed += len(rest)
-				if restComplete {
-					break
-				}
+			if !drainOversizedLine(reader, &consumed) {
+				return nil, false
 			}
 			continue
 		}
-		record, ok := DecodeObject(line)
-		if !ok || record["type"] != "session_meta" {
-			continue
+		if payload, ok := sessionMetaPayload(line); ok {
+			return payload, true
 		}
-		payload, ok := record["payload"].(map[string]any)
-		if !ok {
-			continue
-		}
-		id, ok := payload["id"].(string)
-		if !ok || id == "" {
-			continue
-		}
-		return payload, true
 	}
 	return nil, false
+}
+
+// drainOversizedLine consumes the rest of a logical line whose head hit the
+// 256 KiB read boundary. It fails when the limit is reached first.
+func drainOversizedLine(reader *lineReader, consumed *int) bool {
+	for *consumed < config.MetaReadLimit {
+		rest, complete, err := reader.readLine(256 * 1024)
+		if err != nil || len(rest) == 0 {
+			return false
+		}
+		*consumed += len(rest)
+		if complete {
+			return true
+		}
+	}
+	return false
+}
+
+func sessionMetaPayload(line []byte) (map[string]any, bool) {
+	record, ok := DecodeObject(line)
+	if !ok || record["type"] != "session_meta" {
+		return nil, false
+	}
+	payload, ok := record["payload"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	id, ok := payload["id"].(string)
+	if !ok || id == "" {
+		return nil, false
+	}
+	return payload, true
 }
 
 func optionalString(value any) *string {
@@ -268,35 +285,53 @@ func isTranscriptChild(path string, entry os.DirEntry, rootReal string) bool {
 
 // iterClaudeFiles yields direct <project>/<uuid>.jsonl regular files.
 func iterClaudeFiles(projectsRoot string) []string {
-	info, err := os.Stat(projectsRoot)
-	if err != nil || !info.IsDir() {
+	projects, rootReal, ok := claudeProjects(projectsRoot)
+	if !ok {
 		return nil
 	}
-	rootReal, err := filepath.EvalSymlinks(projectsRoot)
-	if err != nil {
-		return nil
-	}
-	projects, err := os.ReadDir(projectsRoot)
-	if err != nil {
-		return nil
-	}
-	sort.Slice(projects, func(i, j int) bool { return projects[i].Name() < projects[j].Name() })
 	found := []string{}
 	for _, project := range projects {
 		projectPath := filepath.Join(projectsRoot, project.Name())
-		if project.Type()&os.ModeSymlink != 0 || !project.IsDir() || !withinRoot(projectPath, rootReal) {
+		if !isClaudeProject(project, projectPath, rootReal) {
 			continue
 		}
-		children, readErr := os.ReadDir(projectPath)
-		if readErr != nil {
-			continue
-		}
-		sort.Slice(children, func(i, j int) bool { return children[i].Name() < children[j].Name() })
-		for _, child := range children {
-			path := filepath.Join(projectPath, child.Name())
-			if isTranscriptChild(path, child, rootReal) {
-				found = append(found, path)
-			}
+		found = append(found, claudeProjectTranscripts(projectPath, rootReal)...)
+	}
+	return found
+}
+
+func claudeProjects(projectsRoot string) ([]os.DirEntry, string, bool) {
+	info, err := os.Stat(projectsRoot)
+	if err != nil || !info.IsDir() {
+		return nil, "", false
+	}
+	rootReal, err := filepath.EvalSymlinks(projectsRoot)
+	if err != nil {
+		return nil, "", false
+	}
+	projects, err := os.ReadDir(projectsRoot)
+	if err != nil {
+		return nil, "", false
+	}
+	sort.Slice(projects, func(i, j int) bool { return projects[i].Name() < projects[j].Name() })
+	return projects, rootReal, true
+}
+
+func isClaudeProject(project os.DirEntry, projectPath, rootReal string) bool {
+	return project.Type()&os.ModeSymlink == 0 && project.IsDir() && withinRoot(projectPath, rootReal)
+}
+
+func claudeProjectTranscripts(projectPath, rootReal string) []string {
+	children, err := os.ReadDir(projectPath)
+	if err != nil {
+		return nil
+	}
+	sort.Slice(children, func(i, j int) bool { return children[i].Name() < children[j].Name() })
+	found := []string{}
+	for _, child := range children {
+		path := filepath.Join(projectPath, child.Name())
+		if isTranscriptChild(path, child, rootReal) {
+			found = append(found, path)
 		}
 	}
 	return found

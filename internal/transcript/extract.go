@@ -299,41 +299,8 @@ func (e *ClaudeExtractor) validate(record map[string]any) (map[string]any, strin
 }
 
 func claudeContentText(recordType string, content any) (string, bool) {
-	var texts []string
-	switch {
-	case content == nil:
-		return "", false
-	case isString(content):
-		if recordType != "user" {
-			return "", false
-		}
-		texts = []string{content.(string)}
-	case isList(content):
-		ignored := claudeHiddenAssistantBlocks
-		if recordType == "user" {
-			ignored = claudeIgnoredUserBlocks
-		}
-		for _, raw := range content.([]any) {
-			block := asMap(raw)
-			if block == nil {
-				return "", false
-			}
-			blockType, _ := asString(block["type"])
-			if blockType == "text" {
-				text, ok := asString(block["text"])
-				if !ok {
-					return "", false
-				}
-				if strings.TrimSpace(text) != "" {
-					texts = append(texts, text)
-				}
-				continue
-			}
-			if !ignored[blockType] {
-				return "", false
-			}
-		}
-	default:
+	texts, ok := claudeTextBlocks(recordType, content)
+	if !ok {
 		return "", false
 	}
 	combined := strings.Join(texts, "")
@@ -343,6 +310,51 @@ func claudeContentText(recordType string, content any) (string, bool) {
 		}
 	}
 	return strings.Join(texts, "\n\n"), true
+}
+
+func claudeTextBlocks(recordType string, content any) ([]string, bool) {
+	switch {
+	case content == nil:
+		return nil, false
+	case isString(content):
+		if recordType != "user" {
+			return nil, false
+		}
+		return []string{content.(string)}, true
+	case isList(content):
+		return claudeListTexts(recordType, content.([]any))
+	default:
+		return nil, false
+	}
+}
+
+func claudeListTexts(recordType string, content []any) ([]string, bool) {
+	ignored := claudeHiddenAssistantBlocks
+	if recordType == "user" {
+		ignored = claudeIgnoredUserBlocks
+	}
+	texts := []string{}
+	for _, raw := range content {
+		block := asMap(raw)
+		if block == nil {
+			return nil, false
+		}
+		blockType, _ := asString(block["type"])
+		if blockType == "text" {
+			text, ok := asString(block["text"])
+			if !ok {
+				return nil, false
+			}
+			if strings.TrimSpace(text) != "" {
+				texts = append(texts, text)
+			}
+			continue
+		}
+		if !ignored[blockType] {
+			return nil, false
+		}
+	}
+	return texts, true
 }
 
 func isString(value any) bool { _, ok := value.(string); return ok }
