@@ -19,12 +19,14 @@ STATUS: COMPLETE（最終 HEAD の CI 成功と独立レビューを確認済み
 | Go | 1.27.4 | `mise.toml` |
 | golangci-lint | 2.15.0 | `mise.toml` |
 | Omen | 5.1.0 | `mise x rust@1.92.0 cargo:omen-cli@5.1.0`（診断タスク内でソースビルド） |
+| govulncheck | v1.10.0 | `mise.toml` |
 
 Omen の GitHub Release バイナリは GLIBC 2.43 を要求し、CI の ubuntu-24.04
 （GLIBC 2.39）で起動しなかった。そのため診断タスクだけが mise の cargo backend で
-同一バージョンをソースビルドする。初回ビルドはローカルで約 4 分 10 秒、CI では
-runner の性能に依存する。他の job は Omen をインストールしない。
-| govulncheck | v1.10.0 | `mise.toml` |
+同一バージョンをソースビルドする。ローカル初回ビルドは約 4 分 10 秒。CI では
+`mise x` の cargo install が run 間でキャッシュされず、diagnostics job は実行ごとに
+約 6–8 分のビルドを払う（実測 7 m 56 s / 6 m 03 s）。他の job は Omen を
+インストールしない。
 
 再現コマンド:
 
@@ -173,7 +175,7 @@ funlen 1 件、400 行超 3 件が出力され、終了コードは 0 だった�
 | `mise run quality:selftest` | 13.7 s |
 | `mise run quality:diagnose`（Omen ソースビルド込み、初回） | 約 250 s（うちビルド 249 s） |
 | `mise run quality:diagnose`（ビルド済み） | 0.29 s |
-| CI `diagnostics` job（Omen 初回ビルド込み） | 8 m 44 s（うち cargo build 7 m 56 s） |
+| CI `diagnostics` job（Omen ビルド込み、実行ごと） | 7 m 56 s / 6 m 03 s（2 run 実測） |
 | CI `quality` / `test` / `race` / `build` | 1 m 10 s / 1 m 29 s / 1 m 8 s / 56 s |
 
 ## 8. 変更ファイル
@@ -248,22 +250,27 @@ CI run: https://github.com/yuggr/transpane/actions/runs/46280257526
 | 項目 | 内容 |
 |---|---|
 | レビュー担当モデル | Qwen4 Max（`opencode-go/qwen4-max`） |
-| レビュー回数 | 2（cycle 1: 3a9ea7d APPROVE、cycle 2: Omen 互換修正後の最終 HEAD） |
+| レビュー回数 | 3（cycle 1: 3a9ea7d、cycle 2: b5d49cd、cycle 3: 文書修正後の最終 HEAD） |
 | 対象 HEAD（cycle 1） | `3a9ea7da4533a391e5f905de38843f72a3faffec` |
 | 判定（cycle 1） | APPROVE |
+| 対象 HEAD（cycle 2） | `b5d49cd7170b1f31375c1253c228689bd133a656` |
+| 判定（cycle 2） | APPROVE |
 | Critical / Important | なし |
-| Minor | baseline 除外が関数名スコープでモジュール全体に一致する既知の穴、selftest の baseline が合成設定、advisory の exit 1 が型エラーも警告扱い |
+| Minor | baseline 名の衝突、selftest の合成 baseline、advisory の exit 1、レポート表の崩れ、ビルド費用の記載 |
 
 Minor のうち baseline の名前衝突は `docs/quality-gate.md` §9 に未達条件として明記した。
-他はコード変更を伴わない運用上の注記で、必須検査の `test` job が同じパッケージを
+レポートの表と CI ビルド費用の記載は cycle 2 の指摘に従って修正した。他の Minor は
+コード変更を伴わない運用上の注記で、必須検査の `test` job が同じパッケージを
 lint するため実害がないことを確認した。
 
 cycle 1 の後、CI で Omen の GitHub Release バイナリが GLIBC 2.43 を要求し
 ubuntu-24.04（GLIBC 2.39）で起動しないことが判明したため、`quality:diagnose` を
 `mise x rust@1.92.0 cargo:omen-cli@5.1.0` のソースビルドへ変更し、selftest の
 NOT MEASURED 検証を実 Omen 非依存にした（a8598aa）。これはコード変更なので
-以前の承認を無効とし、最終 HEAD を cycle 2 として再レビューする。最終判定と
-対象 HEAD は PR #16 のコメントに記録する。
+以前の承認を無効とし、b5d49cd を cycle 2 として再レビューして APPROVE を得た。
+cycle 2 の Minor（レポート表の崩れ、ビルド費用は実行ごと）を文書修正したため、
+最終 HEAD を cycle 3 として文書のみ確認する。最終判定と対象 HEAD は PR #16 の
+コメントに記録する。
 
 ## 12. 残存リスク・制約
 
@@ -271,7 +278,8 @@ NOT MEASURED 検証を実 Omen 非依存にした（a8598aa）。これはコー
 - gocognit baseline は関数名照合。baseline 関数の改名は baseline 更新が必要。
 - 変更リスクは git 履歴依存。履歴なしでは NOT MEASURED。
 - required checks 未設定のため、現状の CI はマージを強制阻止しない。
-- Omen は `omen-cli 5.1.0` を Rust 1.92.0 でソースビルドする。初回診断はビルド
-  時間を要する。GitHub Release の linux x86_64 バイナリは GLIBC 2.43 要求のため
-  ubuntu-24.04 では使用しない。他のプラットフォームでの診断は未検証。
+- Omen は `omen-cli 5.1.0` を Rust 1.92.0 でソースビルドする。CI では実行ごとに
+  約 6–8 分のビルド時間を要する（非ブロッキング job）。GitHub Release の linux
+  x86_64 バイナリは GLIBC 2.43 要求のため ubuntu-24.04 では使用しない。他の
+  プラットフォームでの診断は未検証。
 - 実端末での目視・実 Codex/Claude/PLaMo の end-to-end は Issue #10 の対象外で NOT RUN。
