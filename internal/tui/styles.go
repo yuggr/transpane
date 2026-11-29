@@ -105,15 +105,14 @@ func (s displayStyles) headerLines(text string, width, margin int) []string {
 func (s displayStyles) bodyLines(text string, width, indent int) []string {
 	prefix := strings.Repeat(" ", indent)
 	lines := []string{}
-	markup := markupState{afterBlank: true}
-	for _, physical := range strings.Split(text, "\n") {
-		code := markup.codeLine(physical)
+	code := markdownCodeLines(text)
+	for index, physical := range strings.Split(text, "\n") {
 		if physical == "" {
 			lines = append(lines, "")
 			continue
 		}
 		physical = expandTabsForDisplay(physical)
-		if !code {
+		if index >= len(code) || !code[index] {
 			physical = highlightInlineCode(physical, s.codeOpen)
 		}
 		wrapped := strings.Split(ansi.Wrap(physical, max(width, 1), " "), "\n")

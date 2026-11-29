@@ -1,120 +1,92 @@
 package tui
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
 )
 
-// markupState tracks the Markdown block context the viewer needs: fenced code
-// blocks and indented code blocks. Inline code recognition uses the same
-// backtick scanner, so literal code block content and escaped backticks are
-// never rewritten by the display styles.
-type markupState struct {
-	fenceChar  byte
-	fenceLen   int
-	indented   bool
-	afterBlank bool
-}
+var codeBlockParser = goldmark.DefaultParser()
 
-// codeLine reports whether one physical line belongs to a code block. Call it
-// once per line, in order. A blank line is code only while an indented block
-// is open; fenced blocks keep every line until their closing fence.
-func (m *markupState) codeLine(line string) bool {
-	blank := strings.TrimSpace(line) == ""
-	if m.fenceChar != 0 {
-		if closingFence(line, m.fenceChar, m.fenceLen) {
-			m.fenceChar = 0
-			m.fenceLen = 0
-			m.afterBlank = true
+// markdownCodeLines returns the physical lines that belong to Markdown code
+// blocks, including blocks inside blockquotes and list items. Goldmark
+// supplies the block ranges; the fence lines around a fenced block are added
+// so their backticks are never treated as inline delimiters. The boolean
+// slice has one entry per physical line.
+func markdownCodeLines(source string) []bool {
+	code := make([]bool, strings.Count(source, "\n")+1)
+	if !mayContainCodeBlock(source) {
+		return code
+	}
+	starts := lineStarts(source)
+	document := codeBlockParser.Parse(text.NewReader([]byte(source)))
+	_ = ast.Walk(document, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
 		}
-		return true
-	}
-	if m.indented {
-		if blank || indentedCodeLine(line) {
-			m.afterBlank = blank
-			return true
+		switch node.(type) {
+		case *ast.FencedCodeBlock:
+			lines := node.Lines()
+			if lines == nil || lines.Len() == 0 {
+				return ast.WalkContinue, nil
+			}
+			first := lineIndexAt(starts, lines.At(0).Start)
+			last := lineIndexAt(starts, segmentEnd(lines.At(lines.Len()-1)))
+			for line := max(first-1, 0); line <= min(last+1, len(code)-1); line++ {
+				code[line] = true
+			}
+		case *ast.CodeBlock:
+			lines := node.Lines()
+			for index := 0; index < lines.Len(); index++ {
+				segment := lines.At(index)
+				first := lineIndexAt(starts, segment.Start)
+				last := lineIndexAt(starts, segmentEnd(segment))
+				for line := first; line <= last; line++ {
+					code[line] = true
+				}
+			}
 		}
-		m.indented = false
-	}
-	if char, length, ok := openingFence(line); ok {
-		m.fenceChar = char
-		m.fenceLen = length
-		m.afterBlank = false
-		return true
-	}
-	if blank {
-		m.afterBlank = true
-		return false
-	}
-	if m.afterBlank && indentedCodeLine(line) {
-		m.indented = true
-		m.afterBlank = false
-		return true
-	}
-	m.afterBlank = false
-	return false
+		return ast.WalkContinue, nil
+	})
+	return code
 }
 
-// leadingWhitespace returns the byte offset and display width of the leading
-// spaces and tabs. Tabs use the viewer's tab stops.
-func leadingWhitespace(line string) (int, int) {
-	index, width := 0, 0
-	for index < len(line) {
-		switch line[index] {
-		case ' ':
-			width++
-		case '\t':
-			width += displayTabWidth - width%displayTabWidth
-		default:
-			return index, width
+// mayContainCodeBlock keeps the common prose case out of the Markdown parser.
+// Every code block needs either a fence or four leading spaces (a tab counts).
+func mayContainCodeBlock(source string) bool {
+	return strings.Contains(source, "```") ||
+		strings.Contains(source, "~~~") ||
+		strings.Contains(source, "    ") ||
+		strings.ContainsRune(source, '\t')
+}
+
+func lineStarts(source string) []int {
+	starts := []int{0}
+	for index := 0; index < len(source); index++ {
+		if source[index] == '\n' {
+			starts = append(starts, index+1)
 		}
-		index++
 	}
-	return index, width
+	return starts
 }
 
-func openingFence(line string) (byte, int, bool) {
-	index, width := leadingWhitespace(line)
-	if width > 3 || index >= len(line) {
-		return 0, 0, false
+func lineIndexAt(starts []int, offset int) int {
+	index := sort.SearchInts(starts, offset+1) - 1
+	if index < 0 {
+		return 0
 	}
-	char := line[index]
-	if char != '`' && char != '~' {
-		return 0, 0, false
-	}
-	length := 0
-	for index+length < len(line) && line[index+length] == char {
-		length++
-	}
-	if length < 3 {
-		return 0, 0, false
-	}
-	// A backtick fence cannot carry backticks in its info string.
-	if char == '`' && strings.ContainsRune(line[index+length:], '`') {
-		return 0, 0, false
-	}
-	return char, length, true
+	return index
 }
 
-func closingFence(line string, char byte, openLength int) bool {
-	index, width := leadingWhitespace(line)
-	if width > 3 || index >= len(line) {
-		return false
+func segmentEnd(segment text.Segment) int {
+	if segment.Stop > segment.Start {
+		return segment.Stop - 1
 	}
-	length := 0
-	for index+length < len(line) && line[index+length] == char {
-		length++
-	}
-	if length < openLength {
-		return false
-	}
-	return strings.Trim(line[index+length:], " \t") == ""
-}
-
-func indentedCodeLine(line string) bool {
-	_, width := leadingWhitespace(line)
-	return width >= 4
+	return segment.Stop
 }
 
 type backtickRun struct {

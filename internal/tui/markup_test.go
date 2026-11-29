@@ -169,6 +169,50 @@ func TestInlineCodeSurvivesUnmatchedEarlierBacktick(t *testing.T) {
 	}
 }
 
+func TestContainerCodeBlocksKeepLiteralBackticks(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		code string
+	}{
+		{"blockquote fence raw string", "> ```go\n> raw := `name`\n> ```", "raw := `name`"},
+		{"list fence raw string", "- item\n\n  ```go\n  raw := `name`\n  ```", "raw := `name`"},
+		{"blockquote shell", "> ~~~sh\n> echo `pwd` and `date`\n> ~~~", "echo `pwd` and `date`"},
+		{"list shell", "1. ```sh\n   echo `pwd` and `date`\n   ```", "echo `pwd` and `date`"},
+		{"blockquote indented", ">     raw := `name`\n>     echo `pwd`", "raw := `name`"},
+		{"list indented", "- item\n\n      raw := `name`", "raw := `name`"},
+		{"nested blockquote", "> > ```go\n> > raw := `name`\n> > ```", "raw := `name`"},
+		{"leading indented", "    raw := `name`", "raw := `name`"},
+	}
+	for _, item := range cases {
+		for _, width := range []int{40, 80} {
+			body := item.body + "\n\nAfter `inline` text."
+			view := makeView("a1", body, domain.MessageKindAssistant, domain.TranslationStateOriginal, nil)
+			app := appAtSize(t, width, 40, view)
+			content := app.View().Content
+			lines := strings.Split(content, "\n")
+			assertLinesFit(t, lines, width)
+			assertStylesClosed(t, content)
+
+			plain := ansi.Strip(content)
+			if !strings.Contains(plain, item.code) {
+				t.Fatalf("%s width %d: code content changed: %q", item.name, width, plain)
+			}
+			codeLine := styledLineContaining(t, content, item.code)
+			if strings.Contains(codeLine, "\x1b[") {
+				t.Fatalf("%s width %d: code block received inline styling: %q", item.name, width, codeLine)
+			}
+			afterLine := styledLineContaining(t, content, "After ")
+			if strings.Contains(ansi.Strip(afterLine), "`inline`") {
+				t.Fatalf("%s width %d: inline code after the block was not rendered: %q", item.name, width, afterLine)
+			}
+			if !strings.Contains(afterLine, "38;5;214") {
+				t.Fatalf("%s width %d: inline code after the block lost emphasis: %q", item.name, width, afterLine)
+			}
+		}
+	}
+}
+
 func TestCodeBlockPreservedInOriginalAndTranslationModes(t *testing.T) {
 	original := "Translate `me`.\n\n    raw := `name`"
 	translated := "訳 @@CJ0@@ です。"
