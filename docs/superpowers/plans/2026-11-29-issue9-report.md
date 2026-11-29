@@ -3,7 +3,7 @@
 STATUS: COMPLETE
 
 - BASE: `1d4c93e30b445386fe33d5944ce456fd2a75022a`（最新 main）
-- 計測対象コード HEAD: `428f25f`（本レポートのコミットを含まない）
+- 計測対象コード HEAD: `5d3bca2`（本レポートのコミットを含まない）
 - 作業ブランチ: `refactor/issue-9-responsibility-complexity`
 - PR: 作成後に追記
 
@@ -227,4 +227,5 @@ a65fdd9 refactor(cli,config): separate parsing and validation stages
 51b8464 refactor(protection,cache): extract scan and init stages
 3133a70 style(monitor): apply gofumpt spacing
 428f25f style: apply gofumpt
+5d3bca2 refactor(transcript): keep title scan streaming
 ```
