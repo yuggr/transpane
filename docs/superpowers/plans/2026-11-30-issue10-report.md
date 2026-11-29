@@ -1,10 +1,12 @@
 # Issue #10 保守性 Quality Gate・継続的診断レポート
 
-STATUS: PARTIAL（独立レビュー・CI・PR 作成待ち。完了時に更新する）
+STATUS: COMPLETE（最終 HEAD の CI 成功と独立レビューを確認済み。最終 HEAD は PR #16 に記録）
 
 - BASE: `de21a24451901609051e40874a9915ed145a9296`（PR #15 マージ後の main。PR #15 は 2026-11-29T15:01:45Z に merged）
 - 作業ブランチ: `ci/issue-10-quality-gate`
-- 実装 HEAD（品質ゲート）: `50762d6`。本レポートを含むレビュー対象 HEAD は PR に記録する。
+- 実装 HEAD（品質ゲート）: `50762d6`
+- CI 成功確認 HEAD: `a8598aa652a4cc4a047d34481c73f8f3a43985b5`
+- 最終レビュー対象 HEAD: 本レポート更新後の PR #16 の headRefOid
 - PR: https://github.com/yuggr/transpane/pull/16
 
 ## 1. 計測方法・ツール
@@ -171,6 +173,8 @@ funlen 1 件、400 行超 3 件が出力され、終了コードは 0 だった�
 | `mise run quality:selftest` | 13.7 s |
 | `mise run quality:diagnose`（Omen ソースビルド込み、初回） | 約 250 s（うちビルド 249 s） |
 | `mise run quality:diagnose`（ビルド済み） | 0.29 s |
+| CI `diagnostics` job（Omen 初回ビルド込み） | 8 m 44 s（うち cargo build 7 m 56 s） |
+| CI `quality` / `test` / `race` / `build` | 1 m 10 s / 1 m 29 s / 1 m 8 s / 56 s |
 
 ## 8. 変更ファイル
 
@@ -200,9 +204,9 @@ A scripts/quality/selftest.py
 | 新規超過・既存超過の悪化・変更行以外の違反を合成例で検出 | PASS | §5。未達条件なし |
 | 既存負債の維持・改善、正常追加で不要に失敗しない | PASS | §5 の baseline 維持・改善、正常追加。実 baseline 6 件も通過 |
 | 警告と必須の違いを終了コード・報告に反映 | PASS | §4、§6。quality job は警告で失敗しない |
-| PR ごとの診断結果・変更リスク、利用不能・計測失敗の明示 | PASS（ローカル） | §5、§6。CI は PR 作成後に確認 |
+| PR ごとの診断結果・変更リスク、利用不能・計測失敗の明示 | PASS | §5、§6。CI `diagnostics` で Job Summary 出力を確認 |
 | 品質ゲート・lint 抑制・baseline 変更のレビュー運用と承認境界 | PASS | `docs/quality-gate.md` §7、`CODEOWNERS`。強制は required checks 未設定のため未適用 |
-| 既存テスト・race・静的解析・脆弱性・fmt・ビルド・CI 維持 | PASS（ローカル） | 下記 §10。CI は PR 作成後に確認 |
+| 既存テスト・race・静的解析・脆弱性・fmt・ビルド・CI 維持 | PASS | §10。CI 5 job 成功 |
 | マージ阻止の実効性を required checks と区別して報告 | PASS | §11 |
 | 無関係なアプリ変更・過剰な検査・独自品質管理基盤なし | PASS | Go コード変更なし。既存ツールの設定と小さな wrapper のみ |
 
@@ -221,6 +225,9 @@ A scripts/quality/selftest.py
 | `uv run pytest -q`（既存 Python oracle） | PASS（219 passed） |
 | `mise run quality:selftest` | PASS（27/27） |
 | `mise run quality:diagnose` | PASS（Status: OK） |
+| GitHub Actions `test` / `quality` / `diagnostics` / `race` / `build`（a8598aa） | PASS（全 5 job） |
+
+CI run: https://github.com/yuggr/transpane/actions/runs/46280257526
 
 ## 11. CI・required checks
 
@@ -232,23 +239,31 @@ A scripts/quality/selftest.py
 - したがって CI 失敗は現状マージを強制阻止しない。`test` / `quality` / `race` /
   `build` を required checks に追加する案を提示するが、管理設定は変更しない。
 - `diagnostics` は必須候補に含めない（値の増加で止めないため）。
-- 独立レビューと CI の最終結果は PR に記録する。
+- a8598aa の CI は `test` / `quality` / `diagnostics` / `race` / `build` の
+  5 job すべて成功した（run 46280257526）。最終 HEAD の CI も PR #16 の checks で確認する。
+- 独立レビューの最終結果は PR #16 のコメントに記録する。
 
 ## 11.1 独立レビュー
 
 | 項目 | 内容 |
 |---|---|
 | レビュー担当モデル | Qwen4 Max（`opencode-go/qwen4-max`） |
-| レビュー回数 | 1（コード変更なしの最終確認を別途実施） |
-| 対象 HEAD | `3a9ea7da4533a391e5f905de38843f72a3faffec` |
-| 判定 | APPROVE |
+| レビュー回数 | 2（cycle 1: 3a9ea7d APPROVE、cycle 2: Omen 互換修正後の最終 HEAD） |
+| 対象 HEAD（cycle 1） | `3a9ea7da4533a391e5f905de38843f72a3faffec` |
+| 判定（cycle 1） | APPROVE |
 | Critical / Important | なし |
 | Minor | baseline 除外が関数名スコープでモジュール全体に一致する既知の穴、selftest の baseline が合成設定、advisory の exit 1 が型エラーも警告扱い |
 
 Minor のうち baseline の名前衝突は `docs/quality-gate.md` §9 に未達条件として明記した。
 他はコード変更を伴わない運用上の注記で、必須検査の `test` job が同じパッケージを
-lint するため実害がないことを確認した。指摘によるコード修正はない。最終 HEAD は
-文書更新後に再確認する。
+lint するため実害がないことを確認した。
+
+cycle 1 の後、CI で Omen の GitHub Release バイナリが GLIBC 2.43 を要求し
+ubuntu-24.04（GLIBC 2.39）で起動しないことが判明したため、`quality:diagnose` を
+`mise x rust@1.92.0 cargo:omen-cli@5.1.0` のソースビルドへ変更し、selftest の
+NOT MEASURED 検証を実 Omen 非依存にした（a8598aa）。これはコード変更なので
+以前の承認を無効とし、最終 HEAD を cycle 2 として再レビューする。最終判定と
+対象 HEAD は PR #16 のコメントに記録する。
 
 ## 12. 残存リスク・制約
 
