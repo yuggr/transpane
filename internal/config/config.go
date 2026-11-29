@@ -91,51 +91,112 @@ func Load() (Config, error) {
 // directory. It never reads a home directory from the process when one is
 // supplied, which keeps tests hermetic.
 func LoadFrom(env map[string]string, home string) (Config, error) {
+	home = resolveHome(env, home)
+	paths := resolveConfigPaths(env, home)
+	data, existing, err := loadConfigData(paths.configPath)
+	if err != nil {
+		return Config{}, err
+	}
+	if err := validateTopLevelKeys(data); err != nil {
+		return Config{}, err
+	}
+	translation, err := translationTable(data)
+	if err != nil {
+		return Config{}, err
+	}
+	if err := validateTranslationEntries(translation); err != nil {
+		return Config{}, err
+	}
+	model, form, baseURL, err := resolveTranslation(translation)
+	if err != nil {
+		return Config{}, err
+	}
+	return Config{
+		CodexHome:          paths.codexHome,
+		SessionsRoot:       filepath.Join(paths.codexHome, "sessions"),
+		ClaudeHome:         paths.claudeHome,
+		ClaudeProjectsRoot: filepath.Join(paths.claudeHome, "projects"),
+		BaseURL:            baseURL,
+		Model:              model,
+		Form:               form,
+		CachePath:          filepath.Join(paths.cacheHome, "transpane", "translations.sqlite3"),
+		ConfigPath:         existing,
+	}, nil
+}
+
+func resolveHome(env map[string]string, home string) string {
 	if home == "" {
 		home = env["HOME"]
 	}
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
+	return home
+}
+
+type configPaths struct {
+	codexHome  string
+	claudeHome string
+	configPath string
+	cacheHome  string
+}
+
+func resolveConfigPaths(env map[string]string, home string) configPaths {
 	codexHome := expandPath(valueOr(env, "CODEX_HOME", "~/.codex"), home)
 	claudeHome := expandPath(valueOr(env, "CLAUDE_CONFIG_DIR", "~/.claude"), home)
 	configHome := expandPath(valueOr(env, "XDG_CONFIG_HOME", "~/.config"), home)
 	cacheHome := expandPath(valueOr(env, "XDG_CACHE_HOME", "~/.cache"), home)
+	return configPaths{
+		codexHome:  codexHome,
+		claudeHome: claudeHome,
+		configPath: filepath.Join(configHome, "transpane", "config.toml"),
+		cacheHome:  cacheHome,
+	}
+}
 
-	configPath := filepath.Join(configHome, "transpane", "config.toml")
+func loadConfigData(configPath string) (map[string]any, string, error) {
 	data := map[string]any{}
 	existing := ""
 	if _, err := os.Stat(configPath); err == nil {
 		raw, err := os.ReadFile(configPath) //nolint:gosec // the config path is user-selected by design
 		if err != nil {
-			return Config{}, errorf("設定ファイルを読み込めません: %s", configPath)
+			return nil, "", errorf("設定ファイルを読み込めません: %s", configPath)
 		}
 		if err := toml.Unmarshal(raw, &data); err != nil {
-			return Config{}, errorf("設定ファイルを読み込めません: %s", configPath)
+			return nil, "", errorf("設定ファイルを読み込めません: %s", configPath)
 		}
 		existing = configPath
 	}
+	return data, existing, nil
+}
 
-	unknownTop := make([]string, 0)
+func validateTopLevelKeys(data map[string]any) error {
+	unknown := make([]string, 0)
 	for key := range data {
 		if key != "translation" {
-			unknownTop = append(unknownTop, key)
+			unknown = append(unknown, key)
 		}
 	}
-	if len(unknownTop) > 0 {
-		sort.Strings(unknownTop)
-		return Config{}, errorf("不明な設定項目です: %s", strings.Join(unknownTop, ", "))
+	if len(unknown) == 0 {
+		return nil
 	}
+	sort.Strings(unknown)
+	return errorf("不明な設定項目です: %s", strings.Join(unknown, ", "))
+}
 
-	translation := map[string]any{}
-	if raw, ok := data["translation"]; ok {
-		var typeOK bool
-		translation, typeOK = raw.(map[string]any)
-		if !typeOK {
-			return Config{}, errorf("[translation] はテーブルである必要があります")
-		}
+func translationTable(data map[string]any) (map[string]any, error) {
+	raw, ok := data["translation"]
+	if !ok {
+		return map[string]any{}, nil
 	}
+	translation, typeOK := raw.(map[string]any)
+	if !typeOK {
+		return nil, errorf("[translation] はテーブルである必要があります")
+	}
+	return translation, nil
+}
 
+func validateTranslationEntries(translation map[string]any) error {
 	unknown := make([]string, 0)
 	for key := range translation {
 		if key != "base_url" && key != "model" && key != "form" {
@@ -144,47 +205,51 @@ func LoadFrom(env map[string]string, home string) (Config, error) {
 	}
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
-		return Config{}, errorf("不明な設定項目です: %s", strings.Join(unknown, ", "))
+		return errorf("不明な設定項目です: %s", strings.Join(unknown, ", "))
 	}
 	for _, key := range []string{"base_url", "model", "form"} {
 		if value, ok := translation[key]; ok {
 			if _, isString := value.(string); !isString {
-				return Config{}, errorf("translation.%s は文字列である必要があります", key)
+				return errorf("translation.%s は文字列である必要があります", key)
 			}
 		}
 	}
+	return nil
+}
 
-	model := strings.TrimSpace(stringValue(translation, "model"))
+func resolveTranslation(translation map[string]any) (model, form, baseURL string, err error) {
+	model = strings.TrimSpace(stringValue(translation, "model"))
 	if model == "" {
-		return Config{}, errorf("translation.model は必須です（/v1/models の実IDを設定してください）")
+		return "", "", "", errorf("translation.model は必須です（/v1/models の実IDを設定してください）")
 	}
+	form, err = resolveForm(translation)
+	if err != nil {
+		return "", "", "", err
+	}
+	baseURL, err = resolveBaseURL(translation)
+	if err != nil {
+		return "", "", "", err
+	}
+	return model, form, baseURL, nil
+}
+
+func resolveForm(translation map[string]any) (string, error) {
 	form := DefaultForm
 	if value, present := translation["form"]; present {
 		form = value.(string)
 	}
 	if !forms[form] {
-		return Config{}, errorf("translation.form は polite または plain を指定してください")
+		return "", errorf("translation.form は polite または plain を指定してください")
 	}
+	return form, nil
+}
+
+func resolveBaseURL(translation map[string]any) (string, error) {
 	base := DefaultBaseURL
 	if value, present := translation["base_url"]; present {
 		base = value.(string)
 	}
-	baseURL, err := ValidateBaseURL(base)
-	if err != nil {
-		return Config{}, err
-	}
-
-	return Config{
-		CodexHome:          codexHome,
-		SessionsRoot:       filepath.Join(codexHome, "sessions"),
-		ClaudeHome:         claudeHome,
-		ClaudeProjectsRoot: filepath.Join(claudeHome, "projects"),
-		BaseURL:            baseURL,
-		Model:              model,
-		Form:               form,
-		CachePath:          filepath.Join(cacheHome, "transpane", "translations.sqlite3"),
-		ConfigPath:         existing,
-	}, nil
+	return ValidateBaseURL(base)
 }
 
 func valueOr(env map[string]string, key, fallback string) string {
@@ -229,43 +294,63 @@ func ValidateBaseURL(raw string) (string, error) {
 	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 		return "", errorf("translation.base_url に query/fragment を含められません")
 	}
-	path := strings.TrimRight(parsed.EscapedPath(), "/")
-	if path == "" {
-		path = "/"
+	if err := validateBaseURLPath(parsed); err != nil {
+		return "", err
 	}
-	if path != "/v1" {
-		return "", errorf("translation.base_url のパスは /v1 に限定されます")
-	}
-
-	host := parsed.Hostname()
-	if host == "" {
-		return "", errorf("translation.base_url にホストがありません")
-	}
-	address, err := netip.ParseAddr(host)
+	address, err := validateBaseURLAddress(parsed)
 	if err != nil {
-		return "", errorf("translation.base_url は IP リテラルである必要があります")
+		return "", err
 	}
-	if address.Zone() != "" {
-		return "", errorf("translation.base_url に zone を含められません")
-	}
-	if !localOrPrivate(address) {
-		return "", errorf("translation.base_url は loopback または RFC1918 のみ許可されます")
-	}
-
-	port := parsed.Port()
-	if port == "" {
-		port = "80"
-	} else {
-		number, convErr := strconv.Atoi(port)
-		if convErr != nil || number <= 0 || number > 65535 {
-			return "", errorf("translation.base_url のポートが不正です")
-		}
+	port, err := normalizedPort(parsed)
+	if err != nil {
+		return "", err
 	}
 	hostPart := address.String()
 	if address.Is6() {
 		hostPart = "[" + hostPart + "]"
 	}
 	return fmt.Sprintf("http://%s:%s/v1", hostPart, port), nil
+}
+
+func validateBaseURLPath(parsed *url.URL) error {
+	path := strings.TrimRight(parsed.EscapedPath(), "/")
+	if path == "" {
+		path = "/"
+	}
+	if path != "/v1" {
+		return errorf("translation.base_url のパスは /v1 に限定されます")
+	}
+	return nil
+}
+
+func validateBaseURLAddress(parsed *url.URL) (netip.Addr, error) {
+	host := parsed.Hostname()
+	if host == "" {
+		return netip.Addr{}, errorf("translation.base_url にホストがありません")
+	}
+	address, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}, errorf("translation.base_url は IP リテラルである必要があります")
+	}
+	if address.Zone() != "" {
+		return netip.Addr{}, errorf("translation.base_url に zone を含められません")
+	}
+	if !localOrPrivate(address) {
+		return netip.Addr{}, errorf("translation.base_url は loopback または RFC1918 のみ許可されます")
+	}
+	return address, nil
+}
+
+func normalizedPort(parsed *url.URL) (string, error) {
+	port := parsed.Port()
+	if port == "" {
+		return "80", nil
+	}
+	number, err := strconv.Atoi(port)
+	if err != nil || number <= 0 || number > 65535 {
+		return "", errorf("translation.base_url のポートが不正です")
+	}
+	return port, nil
 }
 
 func localOrPrivate(address netip.Addr) bool {

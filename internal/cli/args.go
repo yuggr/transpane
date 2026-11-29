@@ -39,106 +39,123 @@ func parseArgs(args []string) (parsedArgs, error) {
 	parsed := parsedArgs{source: "all"}
 	index := 0
 	for index < len(args) {
-		arg := args[index]
-		expanded, err := canonicalOption(arg)
+		expanded, err := canonicalOption(args[index])
 		if err != nil {
 			return parsed, err
 		}
-		arg = expanded
 		if parsed.command == "" {
-			switch {
-			case arg == "-h" || arg == "--help":
-				parsed.help = true
-				index++
-			case arg == "--version":
-				parsed.version = true
-				index++
-			case arg == "--source":
-				value, next, err := flagValue(args, index, "--source")
-				if err != nil {
-					return parsed, err
-				}
-				if !validSource(value) {
-					return parsed, fmt.Errorf("argument --source: invalid choice: %q", value)
-				}
-				parsed.source = value
-				index = next
-			case strings.HasPrefix(arg, "--source="):
-				value := strings.TrimPrefix(arg, "--source=")
-				if !validSource(value) {
-					return parsed, fmt.Errorf("argument --source: invalid choice: %q", value)
-				}
-				parsed.source = value
-				index++
-			case arg == "--cwd":
-				value, next, err := flagValue(args, index, "--cwd")
-				if err != nil {
-					return parsed, err
-				}
-				parsed.cwd = value
-				index = next
-			case strings.HasPrefix(arg, "--cwd="):
-				parsed.cwd = strings.TrimPrefix(arg, "--cwd=")
-				index++
-			case arg == "--session":
-				value, next, err := flagValue(args, index, "--session")
-				if err != nil {
-					return parsed, err
-				}
-				parsed.session = value
-				index = next
-			case strings.HasPrefix(arg, "--session="):
-				parsed.session = strings.TrimPrefix(arg, "--session=")
-				index++
-			case arg == "--":
-				index++
-				if index < len(args) && parsed.command == "" {
-					if !validCommand(args[index]) {
-						return parsed, fmt.Errorf("invalid choice: %q", args[index])
-					}
-					parsed.command = args[index]
-					index++
-				}
-			case strings.HasPrefix(arg, "-"):
-				return parsed, fmt.Errorf("unrecognized arguments: %s", arg)
-			default:
-				if !validCommand(arg) {
-					return parsed, fmt.Errorf("invalid choice: %q", arg)
-				}
-				parsed.command = arg
-				index++
-			}
-			continue
+			index, err = parseGlobalArg(&parsed, args, index, expanded)
+		} else {
+			index, err = parseCommandArg(&parsed, args, index, expanded)
 		}
-
-		// Subcommand arguments. --source and --cwd must precede the command.
-		switch {
-		case arg == "-h" || arg == "--help":
-			parsed.help = true
-			index++
-		case parsed.command == "inspect" && arg == "--session":
-			value, next, err := flagValue(args, index, "--session")
-			if err != nil {
-				return parsed, err
-			}
-			parsed.inspectSession = value
-			index = next
-		case parsed.command == "inspect" && strings.HasPrefix(arg, "--session="):
-			parsed.inspectSession = strings.TrimPrefix(arg, "--session=")
-			index++
-		case strings.HasPrefix(arg, "-"):
-			return parsed, fmt.Errorf("unrecognized arguments: %s", arg)
-		default:
-			return parsed, fmt.Errorf("unrecognized arguments: %s", arg)
+		if err != nil {
+			return parsed, err
 		}
 	}
+	return parsed, validateParsedArgs(parsed)
+}
+
+// parseGlobalArg consumes one pre-command argument and returns the next index.
+func parseGlobalArg(parsed *parsedArgs, args []string, index int, arg string) (int, error) {
+	switch {
+	case arg == "-h" || arg == "--help":
+		parsed.help = true
+		return index + 1, nil
+	case arg == "--version":
+		parsed.version = true
+		return index + 1, nil
+	case arg == "--source":
+		value, next, err := flagValue(args, index, "--source")
+		if err != nil {
+			return index, err
+		}
+		if !validSource(value) {
+			return index, fmt.Errorf("argument --source: invalid choice: %q", value)
+		}
+		parsed.source = value
+		return next, nil
+	case strings.HasPrefix(arg, "--source="):
+		value := strings.TrimPrefix(arg, "--source=")
+		if !validSource(value) {
+			return index, fmt.Errorf("argument --source: invalid choice: %q", value)
+		}
+		parsed.source = value
+		return index + 1, nil
+	case arg == "--cwd":
+		value, next, err := flagValue(args, index, "--cwd")
+		if err != nil {
+			return index, err
+		}
+		parsed.cwd = value
+		return next, nil
+	case strings.HasPrefix(arg, "--cwd="):
+		parsed.cwd = strings.TrimPrefix(arg, "--cwd=")
+		return index + 1, nil
+	case arg == "--session":
+		value, next, err := flagValue(args, index, "--session")
+		if err != nil {
+			return index, err
+		}
+		parsed.session = value
+		return next, nil
+	case strings.HasPrefix(arg, "--session="):
+		parsed.session = strings.TrimPrefix(arg, "--session=")
+		return index + 1, nil
+	case arg == "--":
+		return parseCommandAfterSeparator(parsed, args, index)
+	case strings.HasPrefix(arg, "-"):
+		return index, fmt.Errorf("unrecognized arguments: %s", arg)
+	default:
+		if !validCommand(arg) {
+			return index, fmt.Errorf("invalid choice: %q", arg)
+		}
+		parsed.command = arg
+		return index + 1, nil
+	}
+}
+
+func parseCommandAfterSeparator(parsed *parsedArgs, args []string, index int) (int, error) {
+	index++
+	if index >= len(args) || parsed.command != "" {
+		return index, nil
+	}
+	if !validCommand(args[index]) {
+		return index, fmt.Errorf("invalid choice: %q", args[index])
+	}
+	parsed.command = args[index]
+	return index + 1, nil
+}
+
+// parseCommandArg consumes one subcommand argument. --source and --cwd must
+// precede the command.
+func parseCommandArg(parsed *parsedArgs, args []string, index int, arg string) (int, error) {
+	switch {
+	case arg == "-h" || arg == "--help":
+		parsed.help = true
+		return index + 1, nil
+	case parsed.command == "inspect" && arg == "--session":
+		value, next, err := flagValue(args, index, "--session")
+		if err != nil {
+			return index, err
+		}
+		parsed.inspectSession = value
+		return next, nil
+	case parsed.command == "inspect" && strings.HasPrefix(arg, "--session="):
+		parsed.inspectSession = strings.TrimPrefix(arg, "--session=")
+		return index + 1, nil
+	default:
+		return index, fmt.Errorf("unrecognized arguments: %s", arg)
+	}
+}
+
+func validateParsedArgs(parsed parsedArgs) error {
 	if parsed.cwd != "" && parsed.session != "" {
-		return parsed, fmt.Errorf("argument --session: not allowed with argument --cwd")
+		return fmt.Errorf("argument --session: not allowed with argument --cwd")
 	}
 	if parsed.command == "inspect" && parsed.inspectSession == "" && !parsed.help {
-		return parsed, fmt.Errorf("the following arguments are required: --session")
+		return fmt.Errorf("the following arguments are required: --session")
 	}
-	return parsed, nil
+	return nil
 }
 
 // canonicalOption implements argparse's unambiguous long-option prefix
