@@ -81,13 +81,16 @@ func TestPickerTwoLineRowsAcrossWidths(t *testing.T) {
 			app := pickerTestApp(t, width, 24, sessions)
 			assertPickerLinesFit(t, app, width)
 			content := app.View().Content
+			relative := func(session domain.SessionInfo) string {
+				return formatRelativeTime(session.UpdatedAt, time.Now())
+			}
 			for _, want := range []string{
 				"> [Codex] PR #5 の移植検証",
-				"transpane | 17分前 | 01a1e80f…",
+				"transpane | " + relative(sessions[0]) + " | 01a1e80f…",
 				"[CC] PowerShellの配置確認",
-				"project-a | 3時間前 | 7579c4bd…",
+				"project-a | " + relative(sessions[1]) + " | 7579c4bd…",
 				"[CC] API認証方式の調査",
-				"project-b | 昨日 | 188f4be6…",
+				"project-b | " + relative(sessions[2]) + " | 188f4be6…",
 			} {
 				if !strings.Contains(content, want) {
 					t.Fatalf("width %d: missing %q in %q", width, want, content)
