@@ -37,13 +37,20 @@
 必須検査の失敗は非ゼロ終了とし、修正対象を出力する。
 
 依存方向は `cmd → cli → tui/monitor → transcript/protection/cache/translate → domain/config`
-を基本とし、次の境界を depguard で検査する。
+を基本とする。各パッケージが import してよい internal package は、`.golangci.yml`
+の depguard ルールに許可リストとして定義し、それ以外の `internal/` 配下の package
+は既定で拒否する。`cli` は internal の構成ルートとして制限しない。
 
-- `domain` / `config` は internal package を import しない。
-- `cache` / `protection` / `transcript` / `translate` は CLI・TUI・monitor など上方向を import しない。
-- `monitor` は `cli` / `tui` を import しない。
-- `tui` は `cli` / `cache` / `translate` を import しない。
-- `cmd` は `cache` / `monitor` / `protection` / `transcript` / `translate` を直接 import しない。
+- 許可リストは末尾に `$` を付けた完全一致で指定する。`$` を外すと前方一致になり、
+  サブパッケージや `configx` のような prefix sibling も許可される。
+- internal package を追加するときは、責務に合うルールの `files` に追加する。既存
+  package がその新しい package を import する場合は、import する側のルールの許可
+  リストへ完全なパスを追加する。
+- 許可済み package の新しいサブパッケージを使う場合も、import する側の許可リスト
+  へ完全なパスを追加する。
+- どのルールの `files` にも一致しない package は、source 側の依存方向検査を受け
+  ない。追加時は必ずいずれかのルールへ割り当てる。
+- 外部 module と標準ライブラリはこの検査の対象外とする。
 
 ## 4. 警告の扱い
 
@@ -78,7 +85,7 @@
 - 新規の閾値超過、関数本体だけの変更、変更行以外で報告される違反を検出する。
 - 正常な追加、既存例外の上限維持・改善、同一パッケージ内のファイル移動を許可する。
 - 既存例外の上限超過や、別パッケージの同名関数への除外の適用を防ぐ。
-- depguard の許可方向と違反方向を区別する。
+- depguard の許可方向・違反方向と、許可リスト外の新規 package・サブパッケージを区別する。
 - 警告と必須検査を終了コードで区別し、400 行と 600 行の基準を分けて報告する。
 - 計測失敗を正常値に見せず、集計範囲外のファイルを本番コードの値に混ぜない。
 - 指定した比較 commit を使い、一時的な作業ツリーを後片付けする。
