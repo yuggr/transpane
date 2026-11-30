@@ -1,13 +1,159 @@
 version: "2"
+
+# Required quality gate (CI: `golangci-lint run ./...`).
+# Advisory checks live in .golangci-advisory.yml and must not block merges.
+issues:
+  # Do not hide the gocognit finding behind another linter on the same line.
+  uniq-by-line: false
 linters:
   default: standard
   enable:
     - bodyclose
     - contextcheck
+    - depguard
     - errorlint
+    - gocognit
     - gosec
     - nolintlint
     - sqlclosecheck
+  settings:
+    # Required ceiling: any production function above cognitive complexity 15
+    # fails, unless it is one of the reviewed baseline entries below.
+    gocognit:
+      min-complexity: 15
+    depguard:
+      # Dependency direction (docs/quality-gate.md):
+      # cmd -> cli -> tui/monitor -> transcript/protection/cache/translate -> domain/config
+      # Only the boundaries that hold today are enforced; this is not a full
+      # architectural model.
+      rules:
+        domain-leaf:
+          files: ["**/internal/domain/**"]
+          deny:
+            - pkg: "github.com/yuggr/transpane/internal/"
+              desc: "internal/domain must stay a leaf package"
+        config-leaf:
+          files: ["**/internal/config/**"]
+          deny:
+            - pkg: "github.com/yuggr/transpane/internal/"
+              desc: "internal/config must stay a leaf package"
+        cache-no-upward:
+          files: ["**/internal/cache/**"]
+          deny:
+            - pkg: "github.com/yuggr/transpane/internal/cli"
+              desc: "cache must not depend on cli"
+            - pkg: "github.com/yuggr/transpane/internal/monitor"
+              desc: "cache must not depend on monitor"
+            - pkg: "github.com/yuggr/transpane/internal/protection"
+              desc: "cache must not depend on protection"
+            - pkg: "github.com/yuggr/transpane/internal/transcript"
+              desc: "cache must not depend on transcript"
+            - pkg: "github.com/yuggr/transpane/internal/translate"
+              desc: "cache must not depend on translate"
+            - pkg: "github.com/yuggr/transpane/internal/tui"
+              desc: "cache must not depend on tui"
+        protection-no-upward:
+          files: ["**/internal/protection/**"]
+          deny:
+            - pkg: "github.com/yuggr/transpane/internal/cache"
+              desc: "protection must not depend on cache"
+            - pkg: "github.com/yuggr/transpane/internal/cli"
+              desc: "protection must not depend on cli"
+            - pkg: "github.com/yuggr/transpane/internal/monitor"
+              desc: "protection must not depend on monitor"
+            - pkg: "github.com/yuggr/transpane/internal/transcript"
+              desc: "protection must not depend on transcript"
+            - pkg: "github.com/yuggr/transpane/internal/translate"
+              desc: "protection must not depend on translate"
+            - pkg: "github.com/yuggr/transpane/internal/tui"
+              desc: "protection must not depend on tui"
+        transcript-no-upward:
+          files: ["**/internal/transcript/**"]
+          deny:
+            - pkg: "github.com/yuggr/transpane/internal/cache"
+              desc: "transcript must not depend on cache"
+            - pkg: "github.com/yuggr/transpane/internal/cli"
+              desc: "transcript must not depend on cli"
+            - pkg: "github.com/yuggr/transpane/internal/monitor"
+              desc: "transcript must not depend on monitor"
+            - pkg: "github.com/yuggr/transpane/internal/translate"
+              desc: "transcript must not depend on translate"
+            - pkg: "github.com/yuggr/transpane/internal/tui"
+              desc: "transcript must not depend on tui"
+        translate-no-upward:
+          files: ["**/internal/translate/**"]
+          deny:
+            - pkg: "github.com/yuggr/transpane/internal/cache"
+              desc: "translate must not depend on cache"
+            - pkg: "github.com/yuggr/transpane/internal/cli"
+              desc: "translate must not depend on cli"
+            - pkg: "github.com/yuggr/transpane/internal/monitor"
+              desc: "translate must not depend on monitor"
+            - pkg: "github.com/yuggr/transpane/internal/protection"
+              desc: "translate must not depend on protection"
+            - pkg: "github.com/yuggr/transpane/internal/transcript"
+              desc: "translate must not depend on transcript"
+            - pkg: "github.com/yuggr/transpane/internal/tui"
+              desc: "translate must not depend on tui"
+        monitor-no-ui:
+          files: ["**/internal/monitor/**"]
+          deny:
+            - pkg: "github.com/yuggr/transpane/internal/cli"
+              desc: "monitor must not depend on cli"
+            - pkg: "github.com/yuggr/transpane/internal/tui"
+              desc: "monitor must not depend on tui"
+        tui-no-io:
+          files: ["**/internal/tui/**"]
+          deny:
+            - pkg: "github.com/yuggr/transpane/internal/cache"
+              desc: "tui must not use the cache directly"
+            - pkg: "github.com/yuggr/transpane/internal/cli"
+              desc: "tui must not depend on cli"
+            - pkg: "github.com/yuggr/transpane/internal/translate"
+              desc: "tui must not use the HTTP client directly"
+        cmd-thin:
+          files: ["**/cmd/**"]
+          deny:
+            - pkg: "github.com/yuggr/transpane/internal/cache"
+              desc: "cmd must go through cli"
+            - pkg: "github.com/yuggr/transpane/internal/monitor"
+              desc: "cmd must go through cli"
+            - pkg: "github.com/yuggr/transpane/internal/protection"
+              desc: "cmd must go through cli"
+            - pkg: "github.com/yuggr/transpane/internal/transcript"
+              desc: "cmd must go through cli"
+            - pkg: "github.com/yuggr/transpane/internal/translate"
+              desc: "cmd must go through cli"
+  exclusions:
+    rules:
+      # Test functions are outside the production maintainability gate (same
+      # scope as the Omen baseline in docs/quality-gate.md).
+      - linters: [gocognit]
+        path: _test\.go
+      # gocognit baseline from the #9 merge commit (de21a24). gocognit counts
+      # closures inside the enclosing function, so its values differ from
+      # Omen's. Each range allows the current value and any improvement, but
+      # fails if the function grows beyond it. Reviewed baseline, not a blanket
+      # suppression.
+      - linters: [gocognit]
+        path: '^internal/monitor/[^/]+\.go$'
+        text: 'complexity 16 of func `\(\*Monitor\)\.translationLoop`'
+      - linters: [gocognit]
+        path: '^internal/monitor/[^/]+\.go$'
+        text: 'complexity 16 of func `\(\*Monitor\)\.translateSegment`'
+      - linters: [gocognit]
+        path: '^internal/protection/[^/]+\.go$'
+        text: 'complexity (1[6-9]|2[0-9]|3[0-8]) of func `SplitProtected`'
+      - linters: [gocognit]
+        path: '^internal/transcript/[^/]+\.go$'
+        text: 'complexity (1[6-9]|2[0-9]|3[0-9]|4[0-3]) of func `discoverCodex`'
+      - linters: [gocognit]
+        path: '^internal/transcript/[^/]+\.go$'
+        text: 'complexity 16 of func `\(\*Reader\)\.scanFile`'
+      - linters: [gocognit]
+        path: '^internal/tui/[^/]+\.go$'
+        text: 'complexity 1[6-9] of func `markdownCodeLines`'
+
 formatters:
   enable:
     - gofumpt

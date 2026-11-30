@@ -4,8 +4,23 @@ go = "1.27.4"
 "go:golang.org/x/vuln/cmd/govulncheck" = "v1.10.0"
 
 [tasks.check]
-description = "Run vet, tests and lint"
+description = "Run vet, tests and required lint"
 run = "go vet ./... && go test ./... && golangci-lint run ./..."
+
+[tasks."quality:advisory"]
+description = "Run non-blocking maintainability warnings"
+run = [
+  "bash scripts/quality/lint-advisory.sh",
+  "bash scripts/quality/file-lines.sh",
+]
+
+[tasks."quality:selftest"]
+description = "Verify the quality gate detects synthetic violations"
+run = ["python3 scripts/quality/selftest.py", "python3 -m unittest discover -s scripts/quality"]
+
+[tasks."quality:diagnose"]
+description = "Report base/head maintainability diagnostics with Omen"
+run = "mise x rust@1.92.0 cargo:omen-cli@5.1.0 -- bash scripts/quality/diagnose.sh"
 
 [tasks.race]
 description = "Run the race detector"

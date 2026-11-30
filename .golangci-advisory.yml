@@ -1,0 +1,23 @@
+version: "2"
+
+# Advisory checks. Findings are reported in CI but never fail the build.
+# The wrapper scripts/quality/lint-advisory.sh maps "issues found" to exit 0
+# and keeps tool/configuration failures non-zero.
+issues:
+  # Keep gocyclo and funlen findings on the same function line.
+  uniq-by-line: false
+run:
+  tests: false
+linters:
+  default: none
+  enable:
+    - funlen
+    - gocyclo
+  settings:
+    # Warn above 15 (gocyclo reports values greater than the minimum).
+    gocyclo:
+      min-complexity: 15
+    # Warn above 50 statements; line count is covered by the file-length check.
+    funlen:
+      statements: 50
+      lines: -1
