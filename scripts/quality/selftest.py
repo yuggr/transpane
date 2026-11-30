@@ -278,29 +278,90 @@ linters:
         check("normal addition at the ceiling passes", code == 0, out)
         (fixture / "normal.go").unlink()
 
-        # 7. Dependency boundaries: a leaf package importing upward fails.
-        write(tmp / "internal" / "domain" / "domain.go", "package domain\n\nfunc Value() int { return 1 }\n")
-        write(tmp / "internal" / "cli" / "cli.go", "package cli\n\nfunc Use() int { return 2 }\n")
-        code, out = lint_required(tmp)
-        check("allowed dependency direction passes", code == 0, out)
-        write(
-            tmp / "internal" / "domain" / "bad.go",
-            'package domain\n\nimport "github.com/yuggr/transpane/internal/cli"\n\nfunc Bad() int { return cli.Use() }\n',
-        )
-        code, out = lint_required(tmp)
+        # 7. Dependency boundaries. Each internal package may import only the
+        # packages listed in its depguard allow list; unlisted packages and
+        # subpackages are denied by the blanket deny rule.
+        for name in (
+            "domain",
+            "cli",
+            "cache",
+            "config",
+            "transcript",
+            "protection",
+            "monitor",
+            "tui",
+            "newpkg",
+            "configx",
+        ):
+            write(tmp / "internal" / name / f"{name}.go", f"package {name}\n")
+        write(tmp / "internal" / "config" / "sub" / "sub.go", "package sub\n")
+
+        def probe_import(directory: str, package: str, target: str) -> tuple[int, str]:
+            probe = tmp / directory / "probe.go"
+            probe.write_text(
+                f'package {package}\n\nimport _ "github.com/yuggr/transpane/internal/{target}"\n',
+                encoding="utf-8",
+            )
+            code, out = lint_required(tmp)
+            probe.unlink()
+            return code, out
+
+        code, out = probe_import("internal/cli", "cli", "domain")
+        check("declared downward dependency passes", code == 0, out)
+
+        code, out = probe_import("internal/cli", "cli", "newpkg")
+        check("unrestricted composition root may import a new package", code == 0, out)
+
+        code, out = probe_import("internal/domain", "domain", "cli")
         check(
             "dependency boundary violation is detected",
             code != 0 and "depguard" in out and "internal/cli" in out,
             out,
         )
-        (tmp / "internal" / "domain" / "bad.go").unlink()
-        write(
-            tmp / "internal" / "cli" / "uses_domain.go",
-            'package cli\n\nimport "github.com/yuggr/transpane/internal/domain"\n\nfunc Value() int { return domain.Value() }\n',
+
+        code, out = probe_import("internal/cache", "cache", "config")
+        check("allowed dependency in a shared rule passes", code == 0, out)
+
+        code, out = probe_import("internal/cache", "cache", "transcript")
+        check(
+            "sibling dependency outside the allow list is detected",
+            code != 0 and "depguard" in out and "internal/transcript" in out,
+            out,
         )
-        code, out = lint_required(tmp)
-        check("declared downward dependency passes", code == 0, out)
-        (tmp / "internal" / "cli" / "uses_domain.go").unlink()
+
+        code, out = probe_import("internal/cache", "cache", "newpkg")
+        check(
+            "new internal package is denied by default",
+            code != 0 and "depguard" in out and "internal/newpkg" in out,
+            out,
+        )
+
+        code, out = probe_import("internal/cache", "cache", "config/sub")
+        check(
+            "unlisted subpackage is denied by default",
+            code != 0 and "depguard" in out and "internal/config/sub" in out,
+            out,
+        )
+
+        code, out = probe_import("internal/newpkg", "newpkg", "tui")
+        check("package without a rule is outside source-side checking", code == 0, out)
+
+        code, out = probe_import("internal/cache", "cache", "configx")
+        check(
+            "exact allow does not match a prefix sibling",
+            code != 0 and "depguard" in out and "internal/configx" in out,
+            out,
+        )
+
+        code, out = probe_import("internal/transcript", "transcript", "protection")
+        check("explicit same-layer dependency passes", code == 0, out)
+
+        code, out = probe_import("cmd", "main", "monitor")
+        check(
+            "cmd thin boundary is detected",
+            code != 0 and "depguard" in out and "internal/monitor" in out,
+            out,
+        )
 
         # 8. Advisory checks warn but the wrapper exits 0.
         advisory = go_func("AdvisoryWarn", 0, 15, extra=26)

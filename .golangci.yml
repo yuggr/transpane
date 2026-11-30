@@ -24,106 +24,88 @@ linters:
     depguard:
       # Dependency direction (docs/quality-gate.md):
       # cmd -> cli -> tui/monitor -> transcript/protection/cache/translate -> domain/config
-      # Only the boundaries that hold today are enforced; this is not a full
-      # architectural model.
+      # Each rule lists the internal packages that its files may import. The
+      # blanket deny rejects every other package under internal/ as a
+      # dependency of that rule, so a new package or subpackage is not
+      # importable from a governed rule until it is added to the rule's allow
+      # list. External and standard-library imports are not restricted here.
+      # cli is the internal composition root and is intentionally
+      # unrestricted; packages matching no rule are outside source-side
+      # checking.
       rules:
-        domain-leaf:
-          files: ["**/internal/domain/**"]
+        domain-config-leaf:
+          files:
+            - "**/internal/domain/**"
+            - "**/internal/config/**"
+          list-mode: lax
           deny:
             - pkg: "github.com/yuggr/transpane/internal/"
-              desc: "internal/domain must stay a leaf package"
-        config-leaf:
-          files: ["**/internal/config/**"]
+              desc: "domain and config must not import other internal packages"
+        independent-services:
+          # cache, protection and translate may use only domain and config.
+          files:
+            - "**/internal/cache/**"
+            - "**/internal/protection/**"
+            - "**/internal/translate/**"
+          list-mode: lax
           deny:
             - pkg: "github.com/yuggr/transpane/internal/"
-              desc: "internal/config must stay a leaf package"
-        cache-no-upward:
-          files: ["**/internal/cache/**"]
+              desc: "only domain and config may be imported"
+          allow:
+            - "github.com/yuggr/transpane/internal/config$"
+            - "github.com/yuggr/transpane/internal/domain$"
+        transcript:
+          files:
+            - "**/internal/transcript/**"
+          list-mode: lax
           deny:
-            - pkg: "github.com/yuggr/transpane/internal/cli"
-              desc: "cache must not depend on cli"
-            - pkg: "github.com/yuggr/transpane/internal/monitor"
-              desc: "cache must not depend on monitor"
-            - pkg: "github.com/yuggr/transpane/internal/protection"
-              desc: "cache must not depend on protection"
-            - pkg: "github.com/yuggr/transpane/internal/transcript"
-              desc: "cache must not depend on transcript"
-            - pkg: "github.com/yuggr/transpane/internal/translate"
-              desc: "cache must not depend on translate"
-            - pkg: "github.com/yuggr/transpane/internal/tui"
-              desc: "cache must not depend on tui"
-        protection-no-upward:
-          files: ["**/internal/protection/**"]
+            - pkg: "github.com/yuggr/transpane/internal/"
+              desc: "only domain, config and protection may be imported"
+          allow:
+            - "github.com/yuggr/transpane/internal/config$"
+            - "github.com/yuggr/transpane/internal/domain$"
+            - "github.com/yuggr/transpane/internal/protection$"
+        monitor:
+          # monitor owns session state and must not depend on cli or the UI.
+          files:
+            - "**/internal/monitor/**"
+          list-mode: lax
           deny:
-            - pkg: "github.com/yuggr/transpane/internal/cache"
-              desc: "protection must not depend on cache"
-            - pkg: "github.com/yuggr/transpane/internal/cli"
-              desc: "protection must not depend on cli"
-            - pkg: "github.com/yuggr/transpane/internal/monitor"
-              desc: "protection must not depend on monitor"
-            - pkg: "github.com/yuggr/transpane/internal/transcript"
-              desc: "protection must not depend on transcript"
-            - pkg: "github.com/yuggr/transpane/internal/translate"
-              desc: "protection must not depend on translate"
-            - pkg: "github.com/yuggr/transpane/internal/tui"
-              desc: "protection must not depend on tui"
-        transcript-no-upward:
-          files: ["**/internal/transcript/**"]
+            - pkg: "github.com/yuggr/transpane/internal/"
+              desc: "monitor may import only cache, config, domain, protection, transcript and translate"
+          allow:
+            - "github.com/yuggr/transpane/internal/cache$"
+            - "github.com/yuggr/transpane/internal/config$"
+            - "github.com/yuggr/transpane/internal/domain$"
+            - "github.com/yuggr/transpane/internal/protection$"
+            - "github.com/yuggr/transpane/internal/transcript$"
+            - "github.com/yuggr/transpane/internal/translate$"
+        tui:
+          # tui must not use the cache or translation HTTP client directly.
+          files:
+            - "**/internal/tui/**"
+          list-mode: lax
           deny:
-            - pkg: "github.com/yuggr/transpane/internal/cache"
-              desc: "transcript must not depend on cache"
-            - pkg: "github.com/yuggr/transpane/internal/cli"
-              desc: "transcript must not depend on cli"
-            - pkg: "github.com/yuggr/transpane/internal/monitor"
-              desc: "transcript must not depend on monitor"
-            - pkg: "github.com/yuggr/transpane/internal/translate"
-              desc: "transcript must not depend on translate"
-            - pkg: "github.com/yuggr/transpane/internal/tui"
-              desc: "transcript must not depend on tui"
-        translate-no-upward:
-          files: ["**/internal/translate/**"]
+            - pkg: "github.com/yuggr/transpane/internal/"
+              desc: "tui may import only config, domain, monitor, protection and transcript"
+          allow:
+            - "github.com/yuggr/transpane/internal/config$"
+            - "github.com/yuggr/transpane/internal/domain$"
+            - "github.com/yuggr/transpane/internal/monitor$"
+            - "github.com/yuggr/transpane/internal/protection$"
+            - "github.com/yuggr/transpane/internal/transcript$"
+        cmd:
+          files:
+            - "**/cmd/**"
+          list-mode: lax
           deny:
-            - pkg: "github.com/yuggr/transpane/internal/cache"
-              desc: "translate must not depend on cache"
-            - pkg: "github.com/yuggr/transpane/internal/cli"
-              desc: "translate must not depend on cli"
-            - pkg: "github.com/yuggr/transpane/internal/monitor"
-              desc: "translate must not depend on monitor"
-            - pkg: "github.com/yuggr/transpane/internal/protection"
-              desc: "translate must not depend on protection"
-            - pkg: "github.com/yuggr/transpane/internal/transcript"
-              desc: "translate must not depend on transcript"
-            - pkg: "github.com/yuggr/transpane/internal/tui"
-              desc: "translate must not depend on tui"
-        monitor-no-ui:
-          files: ["**/internal/monitor/**"]
-          deny:
-            - pkg: "github.com/yuggr/transpane/internal/cli"
-              desc: "monitor must not depend on cli"
-            - pkg: "github.com/yuggr/transpane/internal/tui"
-              desc: "monitor must not depend on tui"
-        tui-no-io:
-          files: ["**/internal/tui/**"]
-          deny:
-            - pkg: "github.com/yuggr/transpane/internal/cache"
-              desc: "tui must not use the cache directly"
-            - pkg: "github.com/yuggr/transpane/internal/cli"
-              desc: "tui must not depend on cli"
-            - pkg: "github.com/yuggr/transpane/internal/translate"
-              desc: "tui must not use the HTTP client directly"
-        cmd-thin:
-          files: ["**/cmd/**"]
-          deny:
-            - pkg: "github.com/yuggr/transpane/internal/cache"
-              desc: "cmd must go through cli"
-            - pkg: "github.com/yuggr/transpane/internal/monitor"
-              desc: "cmd must go through cli"
-            - pkg: "github.com/yuggr/transpane/internal/protection"
-              desc: "cmd must go through cli"
-            - pkg: "github.com/yuggr/transpane/internal/transcript"
-              desc: "cmd must go through cli"
-            - pkg: "github.com/yuggr/transpane/internal/translate"
-              desc: "cmd must go through cli"
+            - pkg: "github.com/yuggr/transpane/internal/"
+              desc: "cmd may import only cli, config, domain and tui; go through cli"
+          allow:
+            - "github.com/yuggr/transpane/internal/cli$"
+            - "github.com/yuggr/transpane/internal/config$"
+            - "github.com/yuggr/transpane/internal/domain$"
+            - "github.com/yuggr/transpane/internal/tui$"
   exclusions:
     rules:
       # Test functions are outside the production maintainability gate (same
