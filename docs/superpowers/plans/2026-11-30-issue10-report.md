@@ -1,5 +1,10 @@
 # Issue #10 保守性 Quality Gate・継続的診断レポート
 
+このレポートは導入時点の環境・ツールバージョン・実測値・CI 設定状況と検証履歴を
+記録する。各数値や設定状況は記載した commit・日時のものであり、現在の品質基準や
+環境を表すものではない。継続して適用する品質方針・閾値・例外運用の正本は
+[保守性 Quality Gate](../../quality-gate.md) とする。
+
 STATUS: COMPLETE（最終 HEAD の CI 成功と独立レビューを確認済み。最終 HEAD は PR #16 に記録）
 
 - BASE: `de21a24451901609051e40874a9915ed145a9296`（PR #15 マージ後の main。PR #15 は 2026-11-29T15:01:45Z に merged）
@@ -257,7 +262,8 @@ CI run: https://github.com/yuggr/transpane/actions/runs/46280257526
 | Critical / Important | なし |
 | Minor | baseline 名の衝突、selftest の合成 baseline、advisory の exit 1、レポート表の崩れ、ビルド費用の記載 |
 
-Minor のうち baseline の名前衝突は `docs/quality-gate.md` §9 に未達条件として明記した。
+Minor のうち baseline の名前衝突は当時の品質基準文書に未達条件として記録し、
+その後の修正は本レポート §13 に記録した。
 レポートの表と CI ビルド費用の記載は cycle 2 の指摘に従って修正した。他の Minor は
 コード変更を伴わない運用上の注記で、必須検査の `test` job が同じパッケージを
 lint するため実害がないことを確認した。

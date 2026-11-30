@@ -1,97 +1,43 @@
 # 保守性 Quality Gate
 
-この文書は Issue #10 で導入した保守性検査の運用定義である。設計の正本は
-`docs/superpowers/specs/transpane-go-migration-design-v1.0.md` とし、ここでは
-閾値・実行方法・必須と警告の分離・例外の扱いだけを定める。
+この文書は、保守性を維持するための品質基準、検査結果の扱い、例外の運用を定める。
+製品設計の正本は [Go 移植設計書](superpowers/specs/transpane-go-migration-design-v1.0.md)
+とする。導入環境、実測値、検証結果は [導入レポート](superpowers/plans/2026-11-30-issue10-report.md)
+に記録する。
 
-## 1. 対象と基準
+## 1. 対象と検査定義
 
-- 基準 commit: `de21a24451901609051e40874a9915ed145a9296`（PR #15 マージ後の main）
-- 対象: `cmd/` と `internal/` の本番 Go コード。
-- 除外: `*_test.go`、`src/` の Python、`tests/`、`scripts/`、`testdata/`、vendor、生成コード
-  （生成 Go コードは存在しない）。
-- ツールは `mise.toml` で固定する。
+- 保守性の計測対象は `cmd/` と `internal/` の本番 Go コードとする。
+- `*_test.go`、Python 実装、検査スクリプト、testdata、vendor、生成コードは保守性の
+  集計から除外する。この除外を既存のテスト・安全性検査の緩和に使わない。
+- 必須 lint の実設定は `.golangci.yml`、警告 lint は `.golangci-advisory.yml` とする。
+- ツールの固定バージョンと実行コマンドは `mise.toml`、CI の実行経路は
+  `.github/workflows/check.yml` を正本とし、ローカルと CI で共通の定義を使う。
 
-| ツール | バージョン | 用途 |
+## 2. 品質基準
+
+| 項目 | 基準 | 扱い |
 |---|---|---|
-| Go | 1.27.4 | ビルド・テスト |
-| golangci-lint | 2.15.0 | 必須 lint / 警告 lint / フォーマット |
-| Omen | 5.1.0（`mise x rust@1.92.0 cargo:omen-cli@5.1.0`） | base/head 診断 |
-| govulncheck | v1.10.0 | 脆弱性検査 |
+| 認知的複雑度（gocognit） | 15 以下。承認済みの既存超過は個別の上限以下 | 必須 |
+| パッケージ依存（depguard） | §3 の依存境界を守る | 必須 |
+| テスト・安全性・フォーマット・ビルド | 既存の検査を維持する | 必須 |
+| 循環的複雑度（gocyclo） | 15 超 | 警告 |
+| 関数長（funlen） | 50 文超 | 警告 |
+| ファイル行数 | 400 行超は警告、600 行超は設計レビュー | 警告・レビュー |
+| 実質的な重複 | Omen の重複診断から責務と共通化の妥当性を判断する | レビュー |
+| lint 抑制・品質基準・例外の変更 | 対象と根拠を明示してレビューする | レビュー |
 
-Omen の GitHub Release バイナリは GLIBC 2.43 を要求し、CI の ubuntu-24.04
-（GLIBC 2.39）では起動しない。再現性と互換性のため、`quality:diagnose` だけが
-mise の cargo backend で `omen-cli 5.1.0` を Rust 1.92.0 からソースビルドする。
-`mise x` の cargo install は CI run 間でキャッシュされないため、diagnostics job は
-実行ごとに約 6–8 分のビルドを払う。他の job では Omen をインストールしない。
+数値は設計を評価するための目安であり、数値を下げるだけの関数分割や抽象化を行わない。
+機能追加による関数数・行数・複雑度合計の増加だけを理由に失敗させない。
 
-## 2. Baseline（#9 マージ後 main、同一スコープ）
+## 3. 必須検査
 
-### Omen 5.1.0
+`mise run check` で `go vet`、テスト、必須 lint を実行する。race detector、fuzz、
+脆弱性検査、依存モジュールの整合性、フォーマット、ビルドも既存の検査基準を維持する。
+必須検査の失敗は非ゼロ終了とし、修正対象を出力する。
 
-| 指標 | 値 |
-|---|---:|
-| 関数数 | 438 |
-| 最大認知的複雑度 | 15 |
-| p95 / p90 / p50 | 12 / 9 / 2 |
-| 合計認知的複雑度 | 1580 |
-| 認知的複雑度 >15 の関数 | 0 |
-| 最大ファイル行数 | 559（`internal/transcript/discover.go`） |
-| 400 行超 / 600 行超のファイル | 3 / 0 |
-| 重複グループ / 重複行 | 1 / 9 |
-
-### golangci-lint 2.15.0
-
-Omen と gocognit は計測値が一致しない。gocognit は無名関数（closure）の分岐を
-外側の関数へ加算するため、`discoverCodex` は Omen 8 / gocognit 43 となる。
-この差を前提に、必須検査は gocognit の実測値を baseline とする。
-
-| 指標 | 実測 |
-|---|---|
-| gocognit >15 の本番関数 | 6（下表） |
-| gocyclo >15 の本番関数 | 5 |
-| funlen >50 文の本番関数 | 1（`(*App).handlePickerKey`、61 文） |
-| nestif（min 5）の本番関数 | 0（採用せず。gocognit と重複するため） |
-| depguard 違反 | 0 |
-
-gocognit の既存超過（維持を許可する baseline）:
-
-| ファイル | 関数 | gocognit | 許可範囲 |
-|---|---|---:|---|
-| `internal/monitor/worker.go` | `(*Monitor).translationLoop` | 16 | 16 のみ |
-| `internal/monitor/worker.go` | `(*Monitor).translateSegment` | 16 | 16 のみ |
-| `internal/protection/split.go` | `SplitProtected` | 38 | 16–38 |
-| `internal/transcript/discover.go` | `discoverCodex` | 43 | 16–43 |
-| `internal/transcript/reader.go` | `(*Reader).scanFile` | 16 | 16 のみ |
-| `internal/tui/markup.go` | `markdownCodeLines` | 19 | 16–19 |
-
-許可範囲は「現在値以下なら通す」ための baseline であり、範囲を超える悪化・
-新しい関数の超過は失敗する。関数を改名した場合は baseline の更新が必要になる
-（review 対象）。baseline はパッケージの直下の Go ファイルと関数名で照合し、
-同一パッケージ内のファイル移動を許可する。別パッケージへの移動は baseline 更新が必要。
-
-## 3. 必須検査（失敗すると非ゼロ終了）
-
-`mise run check`（`go vet` / `go test` / `golangci-lint run`）と、CI の `test`
-job（加えて `golangci-lint fmt --diff` / `govulncheck`）:
-
-```sh
-go vet ./...
-go test ./...
-golangci-lint run ./...      # .golangci.yml
-golangci-lint fmt --diff
-govulncheck ./...
-```
-
-`.golangci.yml` の必須項目:
-
-| 検査 | 基準 | 根拠 |
-|---|---|---|
-| gocognit | 15 以下。既存 6 関数のみ範囲付き baseline | #9 後の実測。Omen 0 件との差は closure 帰属 |
-| depguard | 下記の依存境界 | 設計書 §4 の一方向依存のうち、現状で成立する境界 |
-| 既存 lint | bodyclose, contextcheck, errorlint, gosec, nolintlint, sqlclosecheck, standard | 既存検査を維持 |
-
-依存境界（`cmd → cli → tui/monitor → transcript/protection/cache/translate → domain/config`）:
+依存方向は `cmd → cli → tui/monitor → transcript/protection/cache/translate → domain/config`
+を基本とし、次の境界を depguard で検査する。
 
 - `domain` / `config` は internal package を import しない。
 - `cache` / `protection` / `transcript` / `translate` は CLI・TUI・monitor など上方向を import しない。
@@ -99,67 +45,43 @@ govulncheck ./...
 - `tui` は `cli` / `cache` / `translate` を import しない。
 - `cmd` は `cache` / `monitor` / `protection` / `transcript` / `translate` を直接 import しない。
 
-golangci-lint の終了コードは 0（問題なし）または 1（違反あり）で、必須 job を失敗させる。
+## 4. 警告の扱い
 
-## 4. 警告検査（失敗しない）
+`mise run quality:advisory` で循環的複雑度、関数長、ファイル行数を確認する。
+ファイル行数は末尾の空行を除いた物理行数とする。
 
-```sh
-mise run quality:advisory
-```
+警告の検出は終了コード 0 とし、必須 lint と経路を分ける。設定不正やツールの異常は
+非ゼロ終了とし、警告がなかった結果として扱わない。警告は CI の Job Summary に出力し、
+新規の実質的な悪化をレビューで判断する。
 
-- `scripts/quality/lint-advisory.sh`: `.golangci-advisory.yml` の gocyclo（>15）と
-  funlen（>50 文）を実行する。golangci-lint の「違反あり」終了コード 1 は警告として
-  扱い、wrapper は 0 で終了する。設定不正・ツール異常（1 以外）はそのまま非ゼロ。
-- `scripts/quality/file-lines.sh`: 本番 Go の物理行数（末尾空行を除く）を数え、
-  400 行超を警告、600 行超を設計レビュー対象として表示する。検出時も 0 で終了する。
-- 重複は Omen `clones` の診断（§5）でレビューする。golangci-lint の `dupl` は
-  既存重複に対して同じ情報を二重に出すため採用しない。
-- 警告は GitHub Actions の Job Summary に出力する。
+同じ関数行に複数の指摘がある場合も、それぞれの指摘を表示する。
 
-baseline 時点の警告は gocyclo 5 件、funlen 1 件、400 行超 3 件。警告には
-機械的な Ratchet を設けず、新規の悪化をレビューで判断する。gocyclo/funlen は
-関数行が同じでも `uniq-by-line: false` により両方が表示される。
+## 5. 継続的な診断
 
-`issues.uniq-by-line: false` を必須・警告の両設定に置き、同一関数行の gocognit と
-gocyclo/funlen が互いを隠さないようにしている。
+`mise run quality:diagnose` で、比較対象の base/head を同じツールバージョン・設定・
+集計範囲で計測する。複雑度と変更リスクは同じ head commit を対象とする。
 
-## 5. 継続的診断（Omen、失敗しない）
+- Omen で認知的複雑度の最大値・p95・合計・関数数・閾値超過数、ファイル行数、
+  重複を比較し、レビュー用に報告する。
+- 変更リスクは Omen diff の対応範囲に従い、リポジトリ全体を対象とする。
+- gocognit と Omen は計算法が異なるため、値を同一視しない。必須判定は gocognit、
+  診断は Omen と役割を分ける。
+- 診断値の増加だけでは失敗させない。必須の計測でバージョン不一致・実行失敗・JSON 不正・
+  必須項目の欠落があれば `FAILED` として非ゼロ終了し、ゼロ値で補わない。
+- 取得しない指標や履歴不足で取得できない指標は `NOT MEASURED` と明示する。
+- 計測対象、比較 commit、計測不能な項目を CI の Job Summary に示す。
 
-```sh
-BASE_REF=origin/main mise run quality:diagnose
-```
+## 6. 検査定義の検証
 
-- `scripts/quality/diagnose.sh` が base と head の commit を `git archive` で
-  同一条件の一時ツリーへ展開し、`scripts/quality/omen_report.py` が Omen 5.1.0 で
-  認知的複雑度（最大・p95・合計・関数数・>15）、ファイル行数、重複、変更リスクを
-  base/head 比較して Markdown を出力する。変更リスクはファイル絞り込みに対応しない
-  Omen diff のためリポジトリ全体が対象。指定 head の一時 worktree で
-  実行し、PR の merge checkout やローカルの別 HEAD を混入させない。
-- base は `git merge-base BASE_REF HEAD`。PR では base SHA と PR head、push では
-  before SHA または `origin/main` を使う。
-- 数値の増加だけで job を失敗させない。Omen のバージョン不一致、JSON 不正、
-  実行失敗・必須スキーマの欠落は `FAILED` として非ゼロ終了する。Omen で取得しない指標（TDG、
-  履歴 churn）は `NOT MEASURED` と明記する。
-- 診断は CI の `diagnostics` job で `$GITHUB_STEP_SUMMARY` に出力する。
+`mise run quality:selftest` で、実際の検査設定を合成コードに適用し、次を確認する。
 
-## 6. 合成コードによる検証
-
-```sh
-mise run quality:selftest
-```
-
-`scripts/quality/selftest.py` が一時モジュールで実設定を使い、次を検証する。
-
-- 新規の gocognit 超過、関数本体だけの変更による超過、変更していないファイルの超過
-- ファイル移動後の正常ファイル（偽陽性なし）と違反ファイル（検出継続）
-- 通常関数の改名（偽陽性なし）と baseline 関数の改名（baseline 更新が必要）
-- 15 以下の正常追加、実 baseline 6 件それぞれの維持・改善・上限超過・同一パッケージ内の移動
-- 実 baseline 6 件と同名の関数を別パッケージへ新規追加したときの違反検出
-- Omen のスキーマ欠落をゼロ値としないこと、混在する重複グループの本番部分の集計
-- 指定 head と異なる checkout からの診断と一時 worktree の後片付け
-- depguard の許可方向と違反方向
-- gocyclo / funlen の警告と wrapper の終了コード 0
-- 400 行 / 600 行の警告分離
+- 新規の閾値超過、関数本体だけの変更、変更行以外で報告される違反を検出する。
+- 正常な追加、既存例外の上限維持・改善、同一パッケージ内のファイル移動を許可する。
+- 既存例外の上限超過や、別パッケージの同名関数への除外の適用を防ぐ。
+- depguard の許可方向と違反方向を区別する。
+- 警告と必須検査を終了コードで区別し、400 行と 600 行の基準を分けて報告する。
+- 計測失敗を正常値に見せず、集計範囲外のファイルを本番コードの値に混ぜない。
+- 指定した比較 commit を使い、一時的な作業ツリーを後片付けする。
 
 ## 7. レビューと例外
 
@@ -175,28 +97,28 @@ mise run quality:selftest
 例外を追加する場合は、対象・根拠・承認・見直し条件を同じ PR に記録する。
 指標を下げるだけの関数分割、期待値変更、lint 抑制、閾値の無断緩和は行わない。
 
-## 8. CI とマージ阻止
+## 8. CI とマージ制御
 
-- CI は `.github/workflows/check.yml` の `test` / `quality` / `diagnostics` /
-  `race` / `build`。すべて `permissions: contents: read` で、secrets と write 権限を
-  使わない。`pull_request_target` は使わない。
-- 2026-11-30 時点の main Ruleset `protect main` は deletion / non-fast-forward /
-  pull request を必須にするが、**required status checks は未設定**。
-- したがって現状は、CI が失敗しても GitHub のマージを強制阻止しない。required
-  checks に `test` / `quality` / `race` / `build` を追加する運用変更は、リポジトリ
-  管理者の承認後に別途行う（本 PR では設定を変更しない）。
-- 診断 job は必須候補に含めない。数値の増加でマージを止めないため。
+必須検査とレビュー用の警告・診断を別の経路で実行する。未信頼の PR コードに
+不要な書込権限や secrets を渡さない。
 
-## 9. 既知の制約
+必須検査の失敗を GitHub 上でマージ阻止に結び付けるには、`test` / `quality` /
+`race` / `build` を required status checks として設定する必要がある。
+診断値の増加をマージ阻止条件にしないため、`diagnostics` は必須チェックに含めない。
 
-- gocognit と Omen の値は一致しない。必須は gocognit、診断は Omen と役割を分ける。
-- gocognit の baseline はパッケージのパスと関数名で照合する。baseline 関数の改名や
-  別パッケージへの移動には baseline 更新が必要。同一パッケージ内のファイル移動は許可。
-  別パッケージやサブパッケージの同名関数には除外を適用しない。
-- baseline は固定上限であり、PR の base/head の値を毎回比較する Ratchet は未実装。
-  例えば 38 → 20 に改善した後も baseline を更新しなければ 20 → 30 を許可する。
-  改善時にはレビューで baseline を引き下げる。削除した baseline 関数の除外も削除する。
-  独自比較基盤を増やさず、絶対上限と診断から段階導入する（Issue #10 §3）。
-- Omen の変更リスクは git 履歴に依存する。履歴のない環境では `NOT MEASURED` になる。
-- 絶対上限と範囲付き baseline の併用。gocognit の既存超過は 6 関数だけで、
-  すべて §2 の範囲付き baseline に列挙している。baseline 外の既存超過は 0 件。
+CI の終了結果と、Rulesets / branch protection によるマージ制御の適用は区別する。
+適用状況はリポジトリの実設定で確認し、管理設定の変更は承認を得て行う。
+
+## 9. Baseline の運用
+
+承認済みの既存超過は `.golangci.yml` に個別の範囲付き baseline として定義する。
+除外はパッケージ直下の Go ファイルと関数名で照合し、新規関数の閾値超過を一括で許可しない。
+
+- 許可範囲内の維持・改善は通し、上限を超えた悪化は失敗させる。
+- 同一パッケージ内のファイル移動は許可する。改名や別パッケージへの移動は baseline の
+  更新としてレビューする。
+- 改善時には baseline の上限も引き下げ、関数削除時には対応する除外を削除する。
+
+固定上限の検査は、PR base/head の値を毎回比較する動的 Ratchet ではない。
+改善後に上限を引き下げなければ、元の上限内での再悪化を許可する点に注意し、
+baseline の更新をレビューで確認する。
