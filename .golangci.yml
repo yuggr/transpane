@@ -136,16 +136,22 @@ linters:
       # fails if the function grows beyond it. Reviewed baseline, not a blanket
       # suppression.
       - linters: [gocognit]
+        path: '^internal/monitor/[^/]+\.go$'
         text: 'complexity 16 of func `\(\*Monitor\)\.translationLoop`'
       - linters: [gocognit]
+        path: '^internal/monitor/[^/]+\.go$'
         text: 'complexity 16 of func `\(\*Monitor\)\.translateSegment`'
       - linters: [gocognit]
+        path: '^internal/protection/[^/]+\.go$'
         text: 'complexity (1[6-9]|2[0-9]|3[0-8]) of func `SplitProtected`'
       - linters: [gocognit]
+        path: '^internal/transcript/[^/]+\.go$'
         text: 'complexity (1[6-9]|2[0-9]|3[0-9]|4[0-3]) of func `discoverCodex`'
       - linters: [gocognit]
+        path: '^internal/transcript/[^/]+\.go$'
         text: 'complexity 16 of func `\(\*Reader\)\.scanFile`'
       - linters: [gocognit]
+        path: '^internal/tui/[^/]+\.go$'
         text: 'complexity 1[6-9] of func `markdownCodeLines`'
 
 formatters:

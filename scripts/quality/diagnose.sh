@@ -31,6 +31,7 @@ fi
 
 tmp=$(mktemp -d)
 cleanup() {
+  git worktree remove --force "$tmp/risk" 2>/dev/null || true
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -39,9 +40,13 @@ mkdir -p "$tmp/base" "$tmp/head"
 git archive "$base_sha" | tar -x -C "$tmp/base"
 git archive "$head_sha" | tar -x -C "$tmp/head"
 
+# Omen diff always compares against the checkout HEAD. Use exactly the same
+# committed head as the archived metrics, including on PR merge checkouts.
+git worktree add --quiet --detach "$tmp/risk" "$head_sha"
+
 python3 "$script_dir/omen_report.py" \
   --base "$tmp/base" \
   --head "$tmp/head" \
-  --repo "$repo_root" \
+  --repo "$tmp/risk" \
   --base-sha "$base_sha" \
   --head-sha "$head_sha"

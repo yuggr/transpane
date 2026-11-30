@@ -67,7 +67,8 @@ gocognit の既存超過（維持を許可する baseline）:
 
 許可範囲は「現在値以下なら通す」ための baseline であり、範囲を超える悪化・
 新しい関数の超過は失敗する。関数を改名した場合は baseline の更新が必要になる
-（review 対象）。ファイル移動は関数名で照合するため影響しない。
+（review 対象）。baseline はパッケージの直下の Go ファイルと関数名で照合し、
+同一パッケージ内のファイル移動を許可する。別パッケージへの移動は baseline 更新が必要。
 
 ## 3. 必須検査（失敗すると非ゼロ終了）
 
@@ -131,11 +132,13 @@ BASE_REF=origin/main mise run quality:diagnose
 - `scripts/quality/diagnose.sh` が base と head の commit を `git archive` で
   同一条件の一時ツリーへ展開し、`scripts/quality/omen_report.py` が Omen 5.1.0 で
   認知的複雑度（最大・p95・合計・関数数・>15）、ファイル行数、重複、変更リスクを
-  base/head 比較して Markdown を出力する。
+  base/head 比較して Markdown を出力する。変更リスクはファイル絞り込みに対応しない
+  Omen diff のためリポジトリ全体が対象。指定 head の一時 worktree で
+  実行し、PR の merge checkout やローカルの別 HEAD を混入させない。
 - base は `git merge-base BASE_REF HEAD`。PR では base SHA と PR head、push では
   before SHA または `origin/main` を使う。
 - 数値の増加だけで job を失敗させない。Omen のバージョン不一致、JSON 不正、
-  実行失敗は `FAILED` として非ゼロ終了する。Omen で取得しない指標（TDG、
+  実行失敗・必須スキーマの欠落は `FAILED` として非ゼロ終了する。Omen で取得しない指標（TDG、
   履歴 churn）は `NOT MEASURED` と明記する。
 - 診断は CI の `diagnostics` job で `$GITHUB_STEP_SUMMARY` に出力する。
 
@@ -150,7 +153,10 @@ mise run quality:selftest
 - 新規の gocognit 超過、関数本体だけの変更による超過、変更していないファイルの超過
 - ファイル移動後の正常ファイル（偽陽性なし）と違反ファイル（検出継続）
 - 通常関数の改名（偽陽性なし）と baseline 関数の改名（baseline 更新が必要）
-- 15 以下の正常追加、baseline の維持・改善、baseline の悪化
+- 15 以下の正常追加、実 baseline 6 件それぞれの維持・改善・上限超過・同一パッケージ内の移動
+- 実 baseline 6 件と同名の関数を別パッケージへ新規追加したときの違反検出
+- Omen のスキーマ欠落をゼロ値としないこと、混在する重複グループの本番部分の集計
+- 指定 head と異なる checkout からの診断と一時 worktree の後片付け
 - depguard の許可方向と違反方向
 - gocyclo / funlen の警告と wrapper の終了コード 0
 - 400 行 / 600 行の警告分離
@@ -161,7 +167,7 @@ mise run quality:selftest
 
 - `.golangci.yml`、`.golangci-advisory.yml`（閾値・baseline・除外）
 - `scripts/quality/**`
-- `.github/workflows/check.yml` の品質検査 step
+- `.github/workflows/**`、`.github/CODEOWNERS`
 - `mise.toml` の品質タスクとツール固定
 - `AGENTS.md`、この文書
 - `nolint` の追加、または必須検査の除外追加
@@ -187,12 +193,13 @@ code owner review を必須にしていないため、これは強制ではな�
 ## 9. 既知の制約
 
 - gocognit と Omen の値は一致しない。必須は gocognit、診断は Omen と役割を分ける。
-- gocognit の baseline は関数名で照合する。baseline 関数を改名した場合は baseline
-  更新が必要。ファイル移動は関数名で照合するため通過する。
-- baseline の除外はモジュール全体で関数名に一致する。別パッケージに同じ名前の
-  新規関数を作り、その名前の許可範囲内に収めると除外され得る（既知の穴）。
-  これは名前の再利用という意図的な操作を必要とし、CODEOWNERS のレビュー対象外で
-  あるため、レビュー時に新しい関数名が baseline と衝突しないことを確認する。
+- gocognit の baseline はパッケージのパスと関数名で照合する。baseline 関数の改名や
+  別パッケージへの移動には baseline 更新が必要。同一パッケージ内のファイル移動は許可。
+  別パッケージやサブパッケージの同名関数には除外を適用しない。
+- baseline は固定上限であり、PR の base/head の値を毎回比較する Ratchet は未実装。
+  例えば 38 → 20 に改善した後も baseline を更新しなければ 20 → 30 を許可する。
+  改善時にはレビューで baseline を引き下げる。削除した baseline 関数の除外も削除する。
+  独自比較基盤を増やさず、絶対上限と診断から段階導入する（Issue #10 §3）。
 - Omen の変更リスクは git 履歴に依存する。履歴のない環境では `NOT MEASURED` になる。
 - 絶対上限と範囲付き baseline の併用。gocognit の既存超過は 6 関数だけで、
   すべて §2 の範囲付き baseline に列挙している。baseline 外の既存超過は 0 件。

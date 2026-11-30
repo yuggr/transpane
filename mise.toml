@@ -16,7 +16,7 @@ run = [
 
 [tasks."quality:selftest"]
 description = "Verify the quality gate detects synthetic violations"
-run = "python3 scripts/quality/selftest.py"
+run = ["python3 scripts/quality/selftest.py", "python3 -m unittest discover -s scripts/quality"]
 
 [tasks."quality:diagnose"]
 description = "Report base/head maintainability diagnostics with Omen"

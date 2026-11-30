@@ -2,7 +2,8 @@
 /.golangci.yml @yuggr
 /.golangci-advisory.yml @yuggr
 /scripts/quality/ @yuggr
-/.github/workflows/check.yml @yuggr
+/.github/workflows/ @yuggr
+/.github/CODEOWNERS @yuggr
 /mise.toml @yuggr
 /AGENTS.md @yuggr
 /docs/quality-gate.md @yuggr

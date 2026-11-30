@@ -53,9 +53,12 @@ class FileLines:
 
 
 def run(cmd: list[str], cwd: str) -> str:
-    completed = subprocess.run(
-        cmd, cwd=cwd, capture_output=True, text=True, check=False
-    )
+    try:
+        completed = subprocess.run(
+            cmd, cwd=cwd, capture_output=True, text=True, check=False
+        )
+    except OSError as exc:
+        raise MeasurementError(f"{' '.join(cmd)} could not run: {exc}") from exc
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout).strip()
         raise MeasurementError(
@@ -74,6 +77,7 @@ def is_production_go(path: str) -> bool:
         path.endswith(".go")
         and not path.endswith("_test.go")
         and path.startswith(PRODUCTION_PREFIXES)
+        and not {"vendor", "testdata"}.intersection(path.split("/"))
     )
 
 
@@ -85,22 +89,41 @@ def nearest_rank(values: list[int], percentile: int) -> int:
     return ordered[rank - 1]
 
 
-def measure_complexity(root: str) -> Complexity:
-    raw = run(["omen", "complexity", "-p", ".", "-f", "json"], root)
+def report_items(command: str, root: str, key: str) -> list[dict]:
+    raw = run(["omen", command, "-p", ".", "-f", "json"], root)
     try:
         payload = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise MeasurementError(f"omen complexity returned invalid JSON: {exc}") from exc
+        raise MeasurementError(f"omen {command} returned invalid JSON: {exc}") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get(key), list):
+        raise MeasurementError(f"omen {command} is missing the {key} array")
+    if not all(isinstance(item, dict) for item in payload[key]):
+        raise MeasurementError(f"omen {command} returned invalid {key} entries")
+    return payload[key]
 
+
+def measure_complexity(root: str) -> Complexity:
+    files = report_items("complexity", root, "files")
     scores: list[int] = []
     result = Complexity()
-    for file_entry in payload.get("files", []):
-        path = file_entry.get("file", "")
+    for file_entry in files:
+        path = file_entry.get("file")
+        if not isinstance(path, str):
+            raise MeasurementError("omen complexity returned invalid file path")
         if file_entry.get("language") != "Go" or not is_production_go(path):
             continue
-        for function in file_entry.get("functions", []):
-            score = int(function.get("metrics", {}).get("cognitive", 0))
-            name = str(function.get("name", ""))
+        functions = file_entry.get("functions")
+        if not isinstance(functions, list):
+            raise MeasurementError(f"omen complexity is missing functions for {path}")
+        for function in functions:
+            if not isinstance(function, dict) or not isinstance(function.get("metrics"), dict):
+                raise MeasurementError(f"omen complexity returned invalid function for {path}")
+            score = function["metrics"].get("cognitive")
+            name = function.get("name")
+            if type(score) is not int or score < 0 or not isinstance(name, str) or not name:
+                raise MeasurementError(
+                    f"omen complexity returned invalid cognitive/name for {path}"
+                )
             scores.append(score)
             result.entries[(path, name)] = score
     if not scores:
@@ -115,19 +138,23 @@ def measure_complexity(root: str) -> Complexity:
 
 
 def measure_clones(root: str) -> Clones:
-    raw = run(["omen", "clones", "-p", ".", "-f", "json"], root)
-    try:
-        payload = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise MeasurementError(f"omen clones returned invalid JSON: {exc}") from exc
-
+    groups = report_items("clones", root, "groups")
     result = Clones()
-    for group in payload.get("groups", []):
-        instances = group.get("instances", [])
-        files = [str(instance.get("file", "")) for instance in instances]
-        if not instances or not all(is_production_go(path) for path in files):
+    for group in groups:
+        instances = group.get("instances")
+        if not isinstance(instances, list) or not all(isinstance(i, dict) for i in instances):
+            raise MeasurementError("omen clones returned invalid instances")
+        group_lines = []
+        for instance in instances:
+            path, lines = instance.get("file"), instance.get("lines")
+            if not isinstance(path, str) or type(lines) is not int or lines < 0:
+                raise MeasurementError("omen clones returned invalid file/lines")
+            if is_production_go(path):
+                group_lines.append(lines)
+        # A mixed group can still contain real production duplication. Exclude
+        # out-of-scope instances, rather than discarding the whole group.
+        if len(group_lines) < 2:
             continue
-        group_lines = [int(instance.get("lines", 0)) for instance in instances]
         result.groups += 1
         result.duplicated_lines += sum(group_lines) - max(group_lines)
         result.longest = max(result.longest, max(group_lines))
@@ -231,7 +258,7 @@ def main() -> int:
     lines: list[str] = ["## Maintainability diagnostics (Omen)", ""]
     lines.append(
         "Scope: production Go in `cmd/` and `internal/`; `_test.go`, Python, "
-        "testdata and generated code are excluded. Diagnostics do not block merges."
+        "testdata and generated code are excluded. Change risk covers the whole repository (Omen diff has no file filter). Diagnostics do not block merges."
     )
     lines.append("")
     if args.base_sha or args.head_sha:

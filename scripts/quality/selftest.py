@@ -79,6 +79,50 @@ def lint_required(root: Path) -> tuple[int, str]:
     )
 
 
+def baseline_source(name: str, receiver: str, score: int, package_name: str) -> str:
+    body = go_func(name, 5, score - 15)
+    if receiver:
+        body = f"type {receiver} struct{{}}\n\n" + body.replace(
+            f"func {name}(", f"func (r *{receiver}) {name}("
+        )
+    call = f"new({receiver}).{name}" if receiver else name
+    body += f"\nfunc UseBaseline(a int) int {{ return {call}(a) }}\n"
+    return f"package {package_name}\n\n" + body
+
+
+def verify_real_baselines(root: Path) -> None:
+    """Exercise every real exclusion, including same-name new packages."""
+    entries = [
+        ("monitor", "Monitor", "translationLoop", 16),
+        ("monitor", "Monitor", "translateSegment", 16),
+        ("protection", "", "SplitProtected", 38),
+        ("transcript", "", "discoverCodex", 43),
+        ("transcript", "Reader", "scanFile", 16),
+        ("tui", "", "markdownCodeLines", 19),
+    ]
+    for package, receiver, name, ceiling in entries:
+        path = root / "internal" / package / "baseline.go"
+        other = root / "internal" / "newpackage" / "baseline.go"
+
+
+        for score, allowed in ((ceiling, True), (ceiling - 1, True), (ceiling + 1, False)):
+            write(path, baseline_source(name, receiver, score, package))
+            code, out = lint_required(root)
+            check(f"real baseline {name}: {score} {'passes' if allowed else 'fails'}",
+                  code == 0 if allowed else code == 1 and name in out and "gocognit" in out, out)
+        write(path, baseline_source(name, receiver, ceiling, package))
+        moved = path.with_name("moved.go")
+        path.rename(moved)
+        code, out = lint_required(root)
+        check(f"real baseline {name}: move within package passes", code == 0, out)
+        moved.unlink()
+        write(other, baseline_source(name, receiver, ceiling, "newpackage"))
+        code, out = lint_required(root)
+        check(f"real baseline {name}: same name in new package fails",
+              code == 1 and name in out and "gocognit" in out, out)
+        other.unlink()
+
+
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="transpane-quality-"))
     try:
@@ -95,6 +139,8 @@ def main() -> int:
 
         code, out = lint_required(tmp)
         check("clean project passes the required gate", code == 0, out)
+
+        verify_real_baselines(tmp)
 
         # 1. A new function above the ceiling fails.
         write(fixture / "cognitive.go", "package fixture\n\n" + go_func("CognitiveNew", 5, 2))
