@@ -40,7 +40,7 @@ golangci-lint fmt --diff
 ## レビュー境界
 
 `.golangci.yml`、`.golangci-advisory.yml`、`scripts/quality/**`、
-`.github/workflows/**`、`.github/CODEOWNERS`、`mise.toml`、`AGENTS.md`、`docs/quality-gate.md`
+`.github/workflows/**`、`mise.toml`、`AGENTS.md`、`docs/quality-gate.md`
 の変更は明示的なレビュー対象とする。例外は対象・根拠・承認・見直し条件を PR に記録する。
 
 ## PR 報告

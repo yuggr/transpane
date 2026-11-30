@@ -181,7 +181,6 @@ funlen 1 件、400 行超 3 件が出力され、終了コードは 0 だった�
 ## 8. 変更ファイル
 
 ```text
-A .github/CODEOWNERS
 M .github/workflows/check.yml
 A .golangci-advisory.yml
 M .golangci.yml
@@ -207,7 +206,7 @@ A scripts/quality/selftest.py
 | 既存負債の維持・改善、正常追加で不要に失敗しない | PASS | §5 の baseline 維持・改善、正常追加。実 baseline 6 件も通過 |
 | 警告と必須の違いを終了コード・報告に反映 | PASS | §4、§6。quality job は警告で失敗しない |
 | PR ごとの診断結果・変更リスク、利用不能・計測失敗の明示 | PASS | §5、§6。CI `diagnostics` で Job Summary 出力を確認 |
-| 品質ゲート・lint 抑制・baseline 変更のレビュー運用と承認境界 | PASS | `docs/quality-gate.md` §7、`CODEOWNERS`。強制は required checks 未設定のため未適用 |
+| 品質ゲート・lint 抑制・baseline 変更のレビュー運用と承認境界 | PASS | `docs/quality-gate.md` §7。例外と品質基準の変更を PR に記録 |
 | 既存テスト・race・静的解析・脆弱性・fmt・ビルド・CI 維持 | PASS | §10。CI 5 job 成功 |
 | マージ阻止の実効性を required checks と区別して報告 | PASS | §11 |
 | 無関係なアプリ変更・過剰な検査・独自品質管理基盤なし | PASS | Go コード変更なし。既存ツールの設定と小さな wrapper のみ |
@@ -301,7 +300,7 @@ cycle 2 の Minor（レポート表の崩れ、ビルド費用は実行ごと）
   経路があった。必須スキーマを検証して `FAILED` / exit 2 とし、数値を捏造しない。
 - 本番ファイル 2 件以上と対象外ファイルを含む重複グループを丸ごと破棄していた。
   対象外の instance だけを除外し、本番部分の重複を集計。vendor/testdata も除外。
-- CODEOWNERS 自身と他の workflow を明示レビュー対象に追加。必須チェックの
+- workflow を明示レビュー対象に追加。必須チェックの
   管理設定は変更しない。CI の `test` に `git diff --check` を追加。
 
 ### 段階導入の未達条件

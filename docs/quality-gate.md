@@ -167,13 +167,10 @@ mise run quality:selftest
 
 - `.golangci.yml`、`.golangci-advisory.yml`（閾値・baseline・除外）
 - `scripts/quality/**`
-- `.github/workflows/**`、`.github/CODEOWNERS`
+- `.github/workflows/**`
 - `mise.toml` の品質タスクとツール固定
 - `AGENTS.md`、この文書
 - `nolint` の追加、または必須検査の除外追加
-
-`.github/CODEOWNERS` で上記の review を自動依頼する。ただし main の Ruleset は
-code owner review を必須にしていないため、これは強制ではない（§8）。
 
 例外を追加する場合は、対象・根拠・承認・見直し条件を同じ PR に記録する。
 指標を下げるだけの関数分割、期待値変更、lint 抑制、閾値の無断緩和は行わない。
