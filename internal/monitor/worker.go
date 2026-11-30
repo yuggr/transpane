@@ -107,12 +107,12 @@ func (m *Monitor) translateSegment(fallback context.Context, job *Job, memo map[
 		response.errKind = string(translate.ErrorKindCancelled)
 		return response
 	}
-	if translated, ok := memo[key]; ok && protection.ValidateSegmentTranslation(translated, segment.Markers) {
+	if translated, ok := memo[key]; ok && protection.ValidateSegmentTranslation(translated, segment.Markers) == protection.ViolationNone {
 		response.ok = true
 		response.translated = translated
 		return response
 	}
-	if cached, ok := m.cache.Get(key); ok && protection.ValidateSegmentTranslation(cached, segment.Markers) {
+	if cached, ok := m.cache.Get(key); ok && protection.ValidateSegmentTranslation(cached, segment.Markers) == protection.ViolationNone {
 		memo[key] = cached
 		response.ok = true
 		response.translated = cached
@@ -141,8 +141,8 @@ func (m *Monitor) translateSegment(fallback context.Context, job *Job, memo map[
 		}
 		return response
 	}
-	if !protection.ValidateSegmentTranslation(translated, segment.Markers) {
-		response.errKind = string(translate.ErrorKindInvalid)
+	if violation := protection.ValidateSegmentTranslation(translated, segment.Markers); violation != protection.ViolationNone {
+		response.violation = violation
 		return response
 	}
 	memo[key] = translated

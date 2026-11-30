@@ -48,7 +48,7 @@ func TestUnicodeBoundaryDoesNotDetectWherePythonDoesNot(t *testing.T) {
 
 func TestUnicodeWhitespaceAddedStructureRejected(t *testing.T) {
 	for _, text := range []string{"#\u00a0injected", "-\u00a0injected", ">\u3000injected", "1.\u00a0injected"} {
-		if ValidateSegmentTranslation(text, nil) {
+		if ValidateSegmentTranslation(text, nil) != ViolationStructure {
 			t.Fatalf("accepted added structure with Unicode space: %q", text)
 		}
 	}

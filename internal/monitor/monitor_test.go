@@ -701,6 +701,92 @@ func TestMonitorInvalidMarkerIsNotCached(t *testing.T) {
 	}
 }
 
+func TestMonitorInvalidCachedValueIsRefetched(t *testing.T) {
+	cfg := testConfig(t)
+	message := fakeMessage("t", "a1", "Read `a.py` now.")
+	scripted := &scriptedReader{
+		scanFn: func(int) (transcript.ScanResult, error) { return fakeScan("t", message), nil },
+		readFn: func(_ int, _ []domain.IndexEntry) ([]domain.Message, error) { return []domain.Message{message}, nil },
+	}
+	instance := cache.Open(cfg.CachePath)
+	segment := protection.ProtectDocument(message.Original).TranslatableUnits()[0].Segments[0]
+	key := cache.Key(cfg.BaseURL, cfg.Model, cfg.Form, segment.Text)
+	const invalid = "壊れた訳"
+	instance.Put(key, invalid, timestampNow())
+	listener := &testListener{}
+	fake := &fakeTransport{handler: func(text string) (int, string) {
+		body, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{
+			"message":       map[string]any{"content": "訳 " + text},
+			"finish_reason": "stop",
+		}}})
+		return 200, string(body)
+	}}
+	monitor := New(context.Background(), cfg, listener, Options{
+		Client:        translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form, translate.WithTransport(fake)),
+		Cache:         instance,
+		PollInterval:  10 * time.Millisecond,
+		ReaderFactory: func(domain.SessionInfo) reader { return scripted },
+	})
+	t.Cleanup(func() { _ = monitor.Close() })
+	session := domain.SessionInfo{ThreadID: "t", Provider: domain.ProviderCodex}
+	monitor.Start(&session)
+	waitUntil(t, 3*time.Second, func() bool {
+		views := monitor.Views()
+		return len(views) == 1 && allSettled(views) && len(views[0].Translations) == 1
+	})
+	if fake.postCount() != 1 {
+		t.Fatalf("invalid cached value was reused: posts=%d", fake.postCount())
+	}
+	if cached, ok := instance.Get(key); !ok || cached == invalid {
+		t.Fatalf("invalid cached value was not replaced: %q %v", cached, ok)
+	}
+}
+
+func TestMonitorReportsFailureReason(t *testing.T) {
+	cases := []struct {
+		name     string
+		body     string
+		want     string
+		unwanted string
+	}{
+		{"marker missing", `{"choices":[{"message":{"content":"マーカーなし"},"finish_reason":"stop"}]}`, "マーカー欠落", "API応答形式不正"},
+		{"api json", "not json", "API応答形式不正", "マーカー欠落"},
+		{"api content type", `{"choices":[{"message":{"content":3},"finish_reason":"stop"}]}`, "API応答形式不正", "マーカー欠落"},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			cfg := testConfig(t)
+			message := fakeMessage("t", "a1", "Read `a.py` now.")
+			scripted := &scriptedReader{
+				scanFn: func(int) (transcript.ScanResult, error) { return fakeScan("t", message), nil },
+				readFn: func(_ int, _ []domain.IndexEntry) ([]domain.Message, error) { return []domain.Message{message}, nil },
+			}
+			listener := &testListener{}
+			fake := &fakeTransport{handler: func(string) (int, string) { return 200, item.body }}
+			monitor := newMonitorWithReaders(t, cfg, fake, listener, map[string]*scriptedReader{"t": scripted})
+			session := domain.SessionInfo{ThreadID: "t", Provider: domain.ProviderCodex}
+			monitor.Start(&session)
+			waitUntil(t, 3*time.Second, func() bool {
+				views := monitor.Views()
+				return len(views) == 1 && views[0].State == domain.TranslationStateFailed
+			})
+			view := monitor.Views()[0]
+			if _, ok := view.ErrorLabels[item.want]; !ok {
+				t.Fatalf("labels %v want %q", view.ErrorLabels, item.want)
+			}
+			if _, ok := view.ErrorLabels[item.unwanted]; ok {
+				t.Fatalf("labels %v contains %q", view.ErrorLabels, item.unwanted)
+			}
+			if view.DisplayText() != message.Original {
+				t.Fatalf("fallback text %q", view.DisplayText())
+			}
+			if got := listener.lastStatus().Server; got != "接続成功" {
+				t.Fatalf("connection %q", got)
+			}
+		})
+	}
+}
+
 func TestMonitorFourHundredAndFiveHundredConnectionState(t *testing.T) {
 	for _, item := range []struct {
 		status int

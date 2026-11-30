@@ -217,10 +217,10 @@ func readBody(body io.Reader, ctx context.Context) ([]byte, error) {
 		return nil, classifyTransport(ctx, err)
 	}
 	if len(raw) > maxResponseBytes {
-		return nil, failure(ErrorKindInvalid)
+		return nil, failure(ErrorKindResponseSize)
 	}
 	if !utf8.Valid(raw) {
-		return nil, failure(ErrorKindInvalid)
+		return nil, failure(ErrorKindEncoding)
 	}
 	return raw, nil
 }

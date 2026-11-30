@@ -5,30 +5,102 @@ import (
 	"unicode"
 )
 
-// ValidateSegmentTranslation rejects empty, multiline, control-bearing,
-// marker-mismatched or structure-adding output.
-func ValidateSegmentTranslation(text string, markers []string) bool {
+// Violation identifies why a translated segment was rejected. The zero value
+// means the segment passed validation.
+type Violation string
+
+const (
+	ViolationNone            Violation = ""
+	ViolationEmpty           Violation = "empty"
+	ViolationNewline         Violation = "newline"
+	ViolationControl         Violation = "control"
+	ViolationMarkerMissing   Violation = "marker_missing"
+	ViolationMarkerDuplicate Violation = "marker_duplicate"
+	ViolationMarkerUnknown   Violation = "marker_unknown"
+	ViolationMarkerOrder     Violation = "marker_order"
+	ViolationStructure       Violation = "structure"
+)
+
+// Label is the user-facing name of the observed violation.
+func (v Violation) Label() string {
+	switch v {
+	case ViolationEmpty:
+		return "空の翻訳結果"
+	case ViolationNewline:
+		return "改行混入"
+	case ViolationControl:
+		return "制御文字混入"
+	case ViolationMarkerMissing:
+		return "マーカー欠落"
+	case ViolationMarkerDuplicate:
+		return "マーカー重複"
+	case ViolationMarkerUnknown:
+		return "未知のマーカー"
+	case ViolationMarkerOrder:
+		return "マーカー順序不一致"
+	case ViolationStructure:
+		return "構造変化"
+	default:
+		return string(v)
+	}
+}
+
+// ValidateSegmentTranslation returns the first violation in a fixed order:
+// empty, newline, control character, marker problem, added structure. Marker
+// problems are reported as unknown, duplicate, missing or order. It accepts
+// exactly the segments that the previous boolean check accepted.
+func ValidateSegmentTranslation(text string, markers []string) Violation {
 	if strings.TrimSpace(text) == "" {
-		return false
+		return ViolationEmpty
 	}
 	if strings.ContainsAny(text, "\r\n") {
-		return false
+		return ViolationNewline
 	}
 	for _, r := range text {
 		if r < 32 {
-			return false
+			return ViolationControl
 		}
 	}
+	if violation := validateMarkers(text, markers); violation != ViolationNone {
+		return violation
+	}
+	if addedStructure.MatchString(strings.TrimLeftFunc(text, unicode.IsSpace)) {
+		return ViolationStructure
+	}
+	return ViolationNone
+}
+
+// validateMarkers classifies marker mismatches without weakening the exact
+// count and order requirement.
+func validateMarkers(text string, markers []string) Violation {
 	found := markerPattern.FindAllString(text, -1)
-	if len(found) != len(markers) {
-		return false
+	expected := make(map[string]int, len(markers))
+	for _, marker := range markers {
+		expected[marker]++
+	}
+	actual := make(map[string]int, len(found))
+	for _, marker := range found {
+		if _, ok := expected[marker]; !ok {
+			return ViolationMarkerUnknown
+		}
+		actual[marker]++
+	}
+	for _, marker := range markers {
+		if actual[marker] > expected[marker] {
+			return ViolationMarkerDuplicate
+		}
+	}
+	for _, marker := range markers {
+		if actual[marker] < expected[marker] {
+			return ViolationMarkerMissing
+		}
 	}
 	for index := range markers {
 		if found[index] != markers[index] {
-			return false
+			return ViolationMarkerOrder
 		}
 	}
-	return !addedStructure.MatchString(strings.TrimLeftFunc(text, unicode.IsSpace))
+	return ViolationNone
 }
 
 // RestoreMarkers replaces every marker exactly once, in original order.

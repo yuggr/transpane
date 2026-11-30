@@ -26,7 +26,16 @@ func FuzzProtect(f *testing.F) {
 
 func FuzzValidate(f *testing.F) {
 	f.Add("@@CJ0@@", "@@CJ0@@")
+	f.Add("@@CJ1@@ @@CJ0@@", "@@CJ0@@")
+	f.Add("line\nbreak", "")
 	f.Fuzz(func(t *testing.T, text, marker string) {
-		_ = ValidateSegmentTranslation(text, []string{marker})
+		markers := []string{}
+		if marker != "" {
+			markers = []string{marker}
+		}
+		accepted := ValidateSegmentTranslation(text, markers) == ViolationNone
+		if want := legacyAcceptSegment(text, markers); accepted != want {
+			t.Fatalf("acceptance changed for %q %v: got %v want %v", text, markers, accepted, want)
+		}
 	})
 }

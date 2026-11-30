@@ -233,7 +233,7 @@ symlink/包含/通常ファイル/選択IDを発見時と読み取り時に検�
 }
 ```
 
-`POST /v1/chat/completions`のみ。診断と再接続は`GET /v1/models`。HTTP bodyにprovider、会話履歴、原文メタデータ、tool、資格情報を追加しない。モデルは設定IDそのまま。レスポンスは2xx、JSON object、choices[0] object、finish_reason=stop、message.content非空文字列、trim後検証。モデル一覧はdata配列内の文字列idのみ。応答bodyはclose、サイズ上限（提案: 4MiB。上限超過はINVALIDとし、Phase 0で承認）を設ける。
+`POST /v1/chat/completions`のみ。診断と再接続は`GET /v1/models`。HTTP bodyにprovider、会話履歴、原文メタデータ、tool、資格情報を追加しない。モデルは設定IDそのまま。レスポンスは2xx、JSON object、choices[0] object、finish_reason=stop、message.content非空文字列、trim後検証。モデル一覧はdata配列内の文字列idのみ。応答bodyはclose、サイズ上限（提案: 4MiB。上限超過はresponse_size、不正なUTF-8はresponse_encodingとし、Phase 0で承認）を設ける。
 
 標準http.TransportのProxy=nil、CheckRedirectはErrUseLastResponse、認証なし、TLS/クラウドfallbackなし。connect 3s、読取無通信60s、要求全体90s。`ResponseHeaderTimeout`だけではbody読取timeoutを保証しない。context期限と読取deadlineを実装・テストする。redirect/status分類は基点と一致。自動再送を導入しない（HTTP transportの再試行条件も確認）。POST/GETは共通の単一通信workerで直列化する。HTTP診断が本文を出さないことを検証する。
 
@@ -242,10 +242,14 @@ symlink/包含/通常ファイル/選択IDを発見時と読み取り時に検�
 | connect | 接続失敗 | yes |
 | timeout | タイムアウト | yes |
 | http | 非2xx | 5xx以上のみ |
-| invalid | 応答形式・marker不正 | no |
+| invalid | API応答のJSON・choices・message・content形式不正 | no |
+| response_size | 応答サイズ上限超過 | no |
+| response_encoding | 応答が不正なUTF-8 | no |
 | empty | 空応答 | no |
 | incomplete | finish_reason不正 | no |
 | cancelled | 旧generation・終了 | no、画面適用しない |
+
+翻訳本文の検証違反はtranslateの応答分類に混ぜず、protection層の単一検証が理由を返す。理由はempty、newline、control、marker_unknown、marker_duplicate、marker_missing、marker_order、structureとし、判定順もこの順に固定する。複数違反では最初の理由だけを表示し、受理・拒否条件は変更しない。monitorはprotectionの理由を既存のErrorLabelsへ伝播し、pauseや接続状態を変えない。
 
 接続状態は未確認/接続成功/通信失敗。4xxや応答不正は通信できているため接続成功側、接続失敗/timeout/5xxは通信失敗。pause中は予約済み未送信タスク保持、自動再試行なし。`r`によるGET成功後だけ再開する。現行reconnectはモデル一覧取得成功を条件とし、doctorのみモデルID一致を確認する。この差を黙って変更しない。
 
