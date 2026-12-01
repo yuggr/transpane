@@ -1,11 +1,12 @@
 # transpane
 
 既存の Codex CLI / Claude Code CLI をそのまま使いながら、選択したセッションの英語の
-進捗・最終回答・応答をローカルの PLaMo 翻訳サーバーで日本語表示する独立 TUI（＋診断 CLI）です。
+進捗・最終回答・応答をローカルの PLaMo 翻訳サーバーで設定した言語（既定: 日本語 `ja`）へ
+翻訳表示する独立 TUI（＋診断 CLI）です。
 
 - Codex / Claude Code 本体の改造、PTY/ANSI の書き換え、入力翻訳、翻訳結果の書き戻しは行いません。
 - Codex の rollout JSONL と Claude Code の project transcript JSONL を **読み取り専用** で監視します。
-- 原文を先に表示し、翻訳が完了した段落だけを日本語へ更新します。
+- 原文を先に表示し、翻訳が完了した段落だけを翻訳結果へ更新します。
 - 翻訳はローカル HTTP のみ。クラウド API への fallback はありません。
 - 翻訳は参考表示です。承認や破壊的操作の判断は各 CLI 側の原文を確認してください。
 
@@ -37,13 +38,14 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/transpane ./cmd
 
 ### Python 版からの移行とロールバック
 
-Go 版は既存の設定ファイル、Codex / Claude Code の transcript、SQLite キャッシュを
-そのまま読みます。キャッシュ key・schema・`created_at` は Python 版と互換です。
-移行時に DB を削除・再生成する必要はありません。
+Go 版は既存の設定ファイル、Codex / Claude Code の transcript、SQLite キャッシュ DB を
+そのまま開きます（schema と `created_at` は維持します）。多言語 `target_lang` 対応に伴い
+キャッシュ key は v2（`translation_policy_version = 2`）へ分離したため、旧 v1 key とは
+意図的に一致しません。既存 DB の削除・再生成は不要ですが、初回参照時はミスして再翻訳され、
+旧 v1 レコード自体は削除せず残ります。
 
 問題があれば、Python 版を含む固定コミットの worktree で従来どおり起動できます。
-Go 版が既存 DB を読み書きした後でも Python 版へ戻れます（双方向の読み書きを
-合成 DB で確認しています）。
+旧 DB の v1 レコードは上書きされないため、同じ DB ファイルのまま戻れます。
 
 ```bash
 git worktree add /tmp/transpane-python f199bb6cce011c80d28f7cdfe91929d62d30c08f
@@ -63,7 +65,18 @@ transpane doctor
 [translation]
 base_url = "http://127.0.0.1:1234/v1"
 model = "plamo-3-translate-2b"
-form = "polite"   # polite | plain
+target_lang = "ja"  # 省略時は "ja"
+form = "polite"     # polite | plain（target_lang = "ja" のみ）
+```
+
+日本語以外へ翻訳する場合は `target_lang` を指定し、`form` は記述しません。既存の日本語向け
+設定から切り替える場合は `form` 行を削除してください。
+
+```toml
+[translation]
+base_url = "http://127.0.0.1:1234/v1"
+model = "plamo-3-translate-2b"
+target_lang = "ko"  # form は指定しない
 ```
 
 - `model` は必須です。推測で別モデルを選ぶことはありません。
@@ -73,10 +86,18 @@ form = "polite"   # polite | plain
 curl -s http://127.0.0.1:1234/v1/models
 ```
 
+- `target_lang` は省略時 `"ja"` です。`source_lang` は `en` 固定のため、
+  [PLaMo 3 Translate 公式の 53 言語表](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF#supported-languages)
+  から `en` を除いた 52 個の小文字言語コード（`ja`、`ko`、`zh-hans`、`zh-hant`、`de`、`fr` 等）を
+  受け入れます。`en`、`auto`、大文字表記（例: `JA`、`zh-CN`）、空文字、未対応コードは設定エラーです。
+- `form`（`polite` / `plain`）は `target_lang = "ja"` 専用です（`ja` 省略時は `polite`）。
+  `ja` 以外の `target_lang` と併用すると設定エラーになり、非日本語リクエストには `form=` を送りません。
+  多言語指定と `form` 省略を正しく扱うため、更新済みの GGUF チャットテンプレート（2026-11-08 以降）を
+  前提とします。
 - `base_url` は HTTP・IP リテラル・パス `/v1` のみ許可されます。
   loopback（`127.0.0.0/8`, `::1`）または RFC1918（`10/8`, `172.16/12`, `192.168/16`）だけです。
   ホスト名、userinfo、query、fragment、公開 IP は拒否されます。
-- 不明な設定項目はエラーになります（設定項目は上の 3 つだけです）。
+- 不明な設定項目はエラーになります（設定項目は上の 4 つだけです）。
 - 参照する環境変数は `CODEX_HOME`、`CLAUDE_CONFIG_DIR`、`XDG_CONFIG_HOME`、
   `XDG_CACHE_HOME` だけです。
   Codex の `auth.json`、Claude Code の設定ファイルや資格情報は読みません。
@@ -191,9 +212,11 @@ CLI の実行は継続します。ビューアと CLI の間にプロセス親�
 
 - 原文を先に表示し、翻訳完了後に同じメッセージを更新します。
 - 本文・ヘッダー・status・footer は端末の表示幅で折り返します。英文は可能な限り
-  単語境界、日本語・CJK・絵文字は表示セル幅と書記素クラスタを考慮し、URL や長い
+  単語境界、日本語・CJK・絵文字・結合文字は表示セル幅と書記素クラスタを考慮し、URL や長い
   識別子は必要に応じて強制折り返しします。折り返しは表示専用で、原文・翻訳・
-  キャッシュ・HTTP 本文は変更しません。
+  キャッシュ・HTTP 本文は変更しません。UI ラベル・診断文言は日本語のままです。
+  アラビア語などの RTL（右横書き）テキストの視覚的な語順・方向制御は利用端末に依存し、
+  実 RTL 端末での表示は未検証です。
 - 表示状態: 待機 / 翻訳中 / 翻訳成功（表示なし）/ 部分翻訳 / 翻訳失敗。
 - `翻訳失敗` は原文を維持し、観測された理由を表示します。API 応答の
   形式不正・応答サイズ超過・応答文字コード不正・空応答・応答未完了と、翻訳結果の
@@ -207,7 +230,9 @@ CLI の実行は継続します。ビューアと CLI の間にプロセス親�
   停止中・再構築中の要求は受け付けません。
 - 履歴取得中の denied / halted では表示を保持して監視を停止し、`r` / `h` では
   自動復帰しません。`s` で明示的にセッションを選び直した場合だけ復旧します。
-- 日本語入力、日本語を含む混在文、コード、秘密情報と判定した行は送信しません。
+- 日本語・CJK を含む文、ASCII 英字を含まない文、コード、秘密情報と判定した行は送信しません。
+  このスキップ判定は保守的な文字種フィルタであり、翻訳先言語の自動検出ではありません
+  （ラテン文字圏の言語は文字種だけでは英語と安定して区別できないため、既存規則を維持します）。
 
 ### Markdown の保護範囲
 
@@ -239,11 +264,26 @@ CLI オプション、環境変数、snake_case / camelCase の識別子、関�
 
 `POST /v1/chat/completions`（`stream: false`）だけを使用します。
 
+`target_lang = "ja"` の場合（`form` を含む）:
+
 ```json
 {
   "model": "plamo-3-translate-2b",
   "messages": [
     {"role": "system", "content": "[plamo-translate]\nsource_lang=en\ntarget_lang=ja\nform=polite"},
+    {"role": "user", "content": "The storage layer requires atomic writes."}
+  ],
+  "stream": false
+}
+```
+
+日本語以外（例: `target_lang = "ko"`）の場合（`form` を送らない）:
+
+```json
+{
+  "model": "plamo-3-translate-2b",
+  "messages": [
+    {"role": "system", "content": "[plamo-translate]\nsource_lang=en\ntarget_lang=ko"},
     {"role": "user", "content": "The storage layer requires atomic writes."}
   ],
   "stream": false
@@ -262,14 +302,16 @@ CLI オプション、環境変数、snake_case / camelCase の識別子、関�
 - 場所: `${XDG_CACHE_HOME:-~/.cache}/transpane/translations.sqlite3`
 - ディレクトリ 0700、DB 0600。既存の権限が広い場合は自動変更せず、診断して利用停止します。
 - 保存するのは翻訳成功結果だけです。元の transcript や入力文字列そのものは保存しません。
-- cache key は `[cache_schema_version, translation_policy_version, base_url, model_id,
-  source_lang, target_lang, form, protected_source_segment]` の SHA-256 です。
-  モデル・文体・ポリシー・サーバーが変われば別キーになります。
+- cache key は v2 形式（`translation_policy_version = 2`）で、8 項目
+  （`cache_schema_version`, `translation_policy_version`, `base_url`, `model_id`,
+  `source_lang`, `target_lang`, 有効 `form`（非 `ja` は空文字）, `protected_source_segment`）を
+  長さプレフィックス付きで連結した SHA-256 です。
+  モデル・翻訳先言語・文体・ポリシー・サーバーが変われば別キーになります。
 - 破損・ロック・書込不可の場合は診断を出し、既存 DB を削除せずにメモリ処理へ切り替えます。
   実行中に発生したキャッシュ障害も worker から状態 snapshot として Monitor/TUI へ反映します。
 - モデルを同じ ID のまま差し替えた場合は自動検知しません。必要ならキャッシュを退避してください。
-- Python 版と Go 版は同じ key を生成します。Go 版で保存した翻訳を Python 版が、
-  Python 版で保存した翻訳を Go 版が再利用できます。`created_at` は UTC RFC3339 です。
+- 旧 v1（Python 互換）key とは意図的に分離されています。既存の SQLite DB ファイルは削除せず
+  そのまま開けますが、v2 key の初回参照時はミスして再翻訳されます。`created_at` は UTC RFC3339 です。
 
 ```bash
 # 退避（削除しない）
@@ -428,6 +470,10 @@ mv ~/.cache/transpane/translations.sqlite3 \
   このリポジトリの自動テストでは未確認です（利用者側の手動試験が必要）。
 - transcript 形式は公式に内部形式であり、上記以外の版・形の互換性は保証しません。
 - 翻訳: LM Studio 上の `plamo-3-translate-2b`（`/v1/models` で ID 確認）。
+  実モデルでの確認済み言語は `en -> ja` です。非日本語（`ko`、`zh-hans`、`zh-hant`、
+  `de`、`fr`、`ar` 等）の実モデル翻訳品質および実 RTL 端末表示はこのリポジトリの自動テストでは
+  未確認であり、全 53 言語で同等の品質を保証するものではありません
+  （多言語のプロンプト生成・キャッシュ分離・表示折り返しは mock / 回帰テストで検証しています）。
 - 遅延（Python 版の参考値。合成ログ・同一マシン・ウォーム状態、5 回）:
   - 原文表示: 中央値 100ms、最大 281ms
   - 翻訳完了: 中央値 507ms、最大 685ms
@@ -460,7 +506,7 @@ internal/
   domain/                # 値型・ラベル・revision
   transcript/            # 発見・抽出・byte offset reader/index
   protection/            # Markdown AST・span・marker・分割/復元
-  cache/                 # SQLite・Python互換key
+  cache/                 # SQLite・v2 length-prefixed key
   translate/             # HTTP client
   monitor/               # 状態所有・poll・scheduler
   tui/                   # Bubble Tea 表示・キー・picker

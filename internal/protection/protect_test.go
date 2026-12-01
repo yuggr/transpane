@@ -237,3 +237,59 @@ func TestRedactSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestMultilingualValidationAndRestore(t *testing.T) {
+	source := "Inspect `store.go` and open https://example.com/docs before merging.\n"
+	doc := ProtectDocument(source)
+	units := doc.TranslatableUnits()
+	if len(units) != 1 || len(units[0].Markers) != 2 {
+		t.Fatalf("unexpected protected units: %+v", units)
+	}
+	markers := units[0].Segments[0].Markers
+
+	cases := []struct {
+		name       string
+		translated string
+		want       string
+	}{
+		{
+			name:       "korean",
+			translated: "@@CJ0@@ 파일을 확인하고 @@CJ1@@ 문서를 열어 주세요.",
+			want:       "`store.go` 파일을 확인하고 https://example.com/docs 문서를 열어 주세요.\n",
+		},
+		{
+			name:       "zh-hans",
+			translated: "请检查 @@CJ0@@ 并打开 @@CJ1@@。",
+			want:       "请检查 `store.go` 并打开 https://example.com/docs。\n",
+		},
+		{
+			name:       "zh-hant",
+			translated: "請檢查 @@CJ0@@ 並開啟 @@CJ1@@。",
+			want:       "請檢查 `store.go` 並開啟 https://example.com/docs。\n",
+		},
+		{
+			name:       "german-french-diacritics",
+			translated: "Überprüfen Sie @@CJ0@@ et consultez l'été @@CJ1@@.",
+			want:       "Überprüfen Sie `store.go` et consultez l'été https://example.com/docs.\n",
+		},
+		{
+			name:       "arabic-rtl",
+			translated: "راجع @@CJ0@@ ثم افتح @@CJ1@@ قبل الدمج.",
+			want:       "راجع `store.go` ثم افتح https://example.com/docs قبل الدمج.\n",
+		},
+	}
+
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			if got := ValidateSegmentTranslation(item.translated, markers); got != ViolationNone {
+				t.Fatalf("ValidateSegmentTranslation = %v, want ViolationNone", got)
+			}
+			if _, ok := RestoreMarkers(item.translated, units[0].Markers); !ok {
+				t.Fatal("RestoreMarkers failed")
+			}
+			if rendered := doc.Render(map[int]string{units[0].ID: item.translated}); rendered != item.want {
+				t.Fatalf("Render = %q, want %q", rendered, item.want)
+			}
+		})
+	}
+}

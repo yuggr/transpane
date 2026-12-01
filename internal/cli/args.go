@@ -18,7 +18,7 @@ type parsedArgs struct {
 const helpText = `usage: transpane [-h] [--version] [--source {all,codex,claude}] [--cwd PATH | --session ID]
                  {doctor,sessions,inspect} ...
 
-Codex / Claude Code のセッションログを日本語表示する独立 TUI
+Codex / Claude Code のセッションログを設定言語（既定: 日本語）へ翻訳表示する独立 TUI
 
 positional arguments:
   {doctor,sessions,inspect}

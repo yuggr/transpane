@@ -297,3 +297,59 @@ func TestTUIHookGetsSelection(t *testing.T) {
 		t.Fatalf("code=%d session=%+v cwd=%s", code, got, gotCwd)
 	}
 }
+
+func TestDoctorDisplaysTargetLangAndForm(t *testing.T) {
+	okModels := func(context.Context, config.Config) ([]string, error) {
+		return []string{"plamo-3-translate-2b"}, nil
+	}
+
+	// Default target_lang ("ja") shows lang=en->ja and form=polite.
+	env := testEnv(t)
+	writeSessions(t, env, "t")
+	result := runApp(t, env, []string{"doctor"}, func(app *App) { app.ListModels = okModels })
+	if result.code != 0 {
+		t.Fatalf("%+v", result)
+	}
+	if !strings.Contains(result.out, "lang=en->ja / form=polite") {
+		t.Fatalf("default doctor output missing ja lang/form: %q", result.out)
+	}
+
+	// Non-Japanese target_lang ("ko") shows lang=en->ko and omits form=.
+	configPath := filepath.Join(env["XDG_CONFIG_HOME"], "transpane", "config.toml")
+	body := "[translation]\nbase_url = \"http://127.0.0.1:1234/v1\"\nmodel = \"plamo-3-translate-2b\"\ntarget_lang = \"ko\"\n"
+	if err := os.WriteFile(configPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result = runApp(t, env, []string{"doctor"}, func(app *App) { app.ListModels = okModels })
+	if result.code != 0 {
+		t.Fatalf("%+v", result)
+	}
+	if !strings.Contains(result.out, "lang=en->ko") || strings.Contains(result.out, "form=") {
+		t.Fatalf("non-ja doctor output unexpected: %q", result.out)
+	}
+}
+
+func TestInvalidTargetLangAndFormExitTwo(t *testing.T) {
+	cases := []struct {
+		name string
+		toml string
+	}{
+		{"invalid-target-en", "[translation]\nmodel = \"m\"\ntarget_lang = \"en\"\n"},
+		{"invalid-target-auto", "[translation]\nmodel = \"m\"\ntarget_lang = \"auto\"\n"},
+		{"invalid-target-upper", "[translation]\nmodel = \"m\"\ntarget_lang = \"JA\"\n"},
+		{"form-with-non-ja", "[translation]\nmodel = \"m\"\ntarget_lang = \"ko\"\nform = \"polite\"\n"},
+	}
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			env := testEnv(t)
+			configPath := filepath.Join(env["XDG_CONFIG_HOME"], "transpane", "config.toml")
+			if err := os.WriteFile(configPath, []byte(item.toml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			result := runApp(t, env, []string{"doctor"}, nil)
+			if result.code != ExitUsage || !strings.Contains(result.err, "設定エラー") {
+				t.Fatalf("%s: got %+v", item.name, result)
+			}
+		})
+	}
+}

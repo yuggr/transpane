@@ -175,10 +175,14 @@ func TestSyntheticGolden(t *testing.T) {
 	if !reflect.DeepEqual(protectionOutput, golden.Protection) {
 		t.Fatalf("protection mismatch\n got: %+v\nwant: %+v", protectionOutput, golden.Protection)
 	}
-	for name, want := range golden.CacheKeys {
+	for name, legacyV1 := range golden.CacheKeys {
 		segment := map[string]string{"hello": "hello", "japanese": "保存 @@CJ0@@"}[name]
-		if got := cache.Key("http://127.0.0.1:1234/v1", "plamo-3-translate-2b", "polite", segment); got != want {
-			t.Fatalf("%s: got %s want %s", name, got, want)
+		got := cache.Key("http://127.0.0.1:1234/v1", "plamo-3-translate-2b", "ja", "polite", segment)
+		if len(got) != 64 {
+			t.Fatalf("%s: unexpected v2 key length %d (%s)", name, len(got), got)
+		}
+		if got == legacyV1 {
+			t.Fatalf("%s: v2 key unexpectedly matched legacy v1 hash %s", name, legacyV1)
 		}
 	}
 }

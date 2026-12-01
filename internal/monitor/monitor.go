@@ -173,7 +173,7 @@ func New(ctx context.Context, cfg config.Config, listener Listener, options Opti
 	child, cancel := context.WithCancel(ctx)
 	client := options.Client
 	if client == nil {
-		client = translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form)
+		client = translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form)
 	}
 	cacheInstance := options.Cache
 	if cacheInstance == nil {

@@ -43,17 +43,18 @@ func WithTimeouts(connect, read, total time.Duration) Option {
 
 // Client is a single-endpoint PLaMo client.
 type Client struct {
-	baseURL   string
-	model     string
-	form      string
-	http      *http.Client
-	options   clientOptions
-	transport *http.Transport
+	baseURL    string
+	model      string
+	targetLang string
+	form       string
+	http       *http.Client
+	options    clientOptions
+	transport  *http.Transport
 }
 
 // NewClient builds a client with no proxy, no redirects, no auth and no
 // retries beyond the transport's own safe behavior.
-func NewClient(baseURL, model, form string, options ...Option) *Client {
+func NewClient(baseURL, model, targetLang, form string, options ...Option) *Client {
 	settings := clientOptions{
 		connect: time.Duration(config.ConnectTimeoutSeconds * float64(time.Second)),
 		read:    time.Duration(config.ReadTimeoutSeconds * float64(time.Second)),
@@ -89,12 +90,13 @@ func NewClient(baseURL, model, form string, options ...Option) *Client {
 		},
 	}
 	return &Client{
-		baseURL:   strings.TrimRight(baseURL, "/"),
-		model:     model,
-		form:      form,
-		http:      client,
-		options:   settings,
-		transport: shared,
+		baseURL:    strings.TrimRight(baseURL, "/"),
+		model:      model,
+		targetLang: targetLang,
+		form:       config.EffectiveForm(targetLang, form),
+		http:       client,
+		options:    settings,
+		transport:  shared,
 	}
 }
 
@@ -112,7 +114,11 @@ func (c *readTimeoutConn) Read(buffer []byte) (int, error) {
 }
 
 func (c *Client) systemPrompt() string {
-	return "[plamo-translate]\nsource_lang=" + config.SourceLang + "\ntarget_lang=" + config.TargetLang + "\nform=" + c.form
+	prompt := "[plamo-translate]\nsource_lang=" + config.SourceLang + "\ntarget_lang=" + c.targetLang
+	if c.form != "" {
+		prompt += "\nform=" + c.form
+	}
+	return prompt
 }
 
 // ListModels returns every string model ID in data.

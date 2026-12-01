@@ -85,7 +85,7 @@ func stringPointer(value string) *string { return &value }
 
 func newMonitorWithReaders(t *testing.T, cfg config.Config, transport *fakeTransport, listener *testListener, readers map[string]*scriptedReader) *Monitor {
 	t.Helper()
-	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form, translate.WithTransport(transport))
+	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(transport))
 	monitor := New(context.Background(), cfg, listener, Options{
 		Client:       client,
 		PollInterval: 10 * time.Millisecond,
@@ -247,7 +247,7 @@ func TestCancelDuringCacheLookupDoesNotPostOldGeneration(t *testing.T) {
 	blocking := &blockingCache{entered: make(chan struct{}), release: make(chan struct{})}
 	listener := &testListener{}
 	fake := &fakeTransport{}
-	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form, translate.WithTransport(fake))
+	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(fake))
 	monitor := New(context.Background(), cfg, listener, Options{
 		Client:       client,
 		Cache:        blocking,
@@ -379,7 +379,7 @@ func TestRevisionUpdateDuringCacheLookupDropsOldJob(t *testing.T) {
 	blocking := &blockingCache{entered: make(chan struct{}), release: make(chan struct{})}
 	listener := &testListener{}
 	fake := &fakeTransport{}
-	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form, translate.WithTransport(fake))
+	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(fake))
 	monitor := New(context.Background(), cfg, listener, Options{
 		Client: client, Cache: blocking, PollInterval: 10 * time.Millisecond,
 		ReaderFactory: func(domain.SessionInfo) reader { return scripted },
@@ -442,7 +442,7 @@ func TestRevisionABARejectsCancelledJob(t *testing.T) {
 	blocking := &blockingCache{entered: make(chan struct{}), release: make(chan struct{})}
 	listener := &testListener{}
 	fake := &fakeTransport{}
-	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form, translate.WithTransport(fake))
+	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(fake))
 	monitor := New(context.Background(), cfg, listener, Options{
 		Client: client, Cache: blocking, PollInterval: 10 * time.Millisecond,
 		ReaderFactory: func(domain.SessionInfo) reader { return scripted },
@@ -508,7 +508,7 @@ func TestOldRevisionFailureDoesNotPauseOrSendRemainingSegments(t *testing.T) {
 			return 200, ""
 		},
 	}
-	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form, translate.WithTransport(fake))
+	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(fake))
 	monitor := New(context.Background(), cfg, listener, Options{
 		Client: client, PollInterval: 10 * time.Millisecond,
 		ReaderFactory: func(domain.SessionInfo) reader { return scripted },
@@ -847,7 +847,7 @@ func TestRuntimeCacheFailureReachesStatus(t *testing.T) {
 	instance := &statusCache{status: cache.Status{Available: true, Path: "db"}}
 	listener := &testListener{}
 	fake := &fakeTransport{}
-	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form, translate.WithTransport(fake))
+	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(fake))
 	monitor := New(context.Background(), cfg, listener, Options{
 		Client: client, Cache: instance, PollInterval: 10 * time.Millisecond,
 		ReaderFactory: func(domain.SessionInfo) reader { return scripted },
@@ -916,7 +916,7 @@ func TestCloseWaitsForShutdown(t *testing.T) {
 	instance := &blockingCache{entered: make(chan struct{}), release: make(chan struct{}), closed: make(chan struct{})}
 	listener := &testListener{}
 	monitor := New(context.Background(), cfg, listener, Options{
-		Client:       translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form, translate.WithTransport(&fakeTransport{})),
+		Client:       translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(&fakeTransport{})),
 		Cache:        instance,
 		PollInterval: 10 * time.Millisecond,
 	})
@@ -956,7 +956,7 @@ func TestSwitchKeepsServerPauseUntilExplicitReconnect(t *testing.T) {
 		}
 		return 200, ""
 	}}
-	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form, translate.WithTransport(fake))
+	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(fake))
 	monitor := New(context.Background(), cfg, listener, Options{
 		Client:       client,
 		PollInterval: 10 * time.Millisecond,
@@ -1033,7 +1033,7 @@ func TestRebuildDuringReconnectAllowsNewRetry(t *testing.T) {
 	fake.getStarted = make(chan struct{}, 2)
 	fake.getDone = make(chan struct{})
 	fake.getFail = true
-	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form, translate.WithTransport(fake))
+	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(fake))
 	monitor := New(context.Background(), cfg, listener, Options{
 		Client:        client,
 		PollInterval:  10 * time.Millisecond,

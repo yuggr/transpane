@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/yuggr/transpane/internal/config"
 	"github.com/yuggr/transpane/internal/domain"
@@ -31,7 +32,7 @@ func makeView(id, text string, kind domain.MessageKind, state domain.Translation
 }
 
 func newTestApp() *App {
-	app := New(context.Background(), config.Config{}, nil, "", nil)
+	app := New(context.Background(), config.Config{TargetLang: config.DefaultTargetLang}, nil, "", nil)
 	app.styles = newDisplayStyles(true)
 	app.width = 100
 	app.height = 30
@@ -202,10 +203,32 @@ func TestStatusAndPickerStripControlSequences(t *testing.T) {
 func TestStatusNoteAndCacheNote(t *testing.T) {
 	app := newTestApp()
 	app.Update(statusMsg{status: monitor.Status{Server: "接続成功", Pending: 2, LastUpdate: "12:00:00", Note: "索引不一致", CacheNote: "locked", Session: "Codex / abc"}})
-	content := app.View().Content
-	for _, want := range []string{"Codex / abc", "接続成功", "待ち: 2", "索引不一致", "キャッシュ: locked"} {
+	content := strings.Join(strings.Fields(ansi.Strip(app.View().Content)), " ")
+	for _, want := range []string{"Codex / abc", "接続成功", "en→ja", "待ち: 2", "索引不一致", "キャッシュ: locked"} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("missing %q in %q", want, content)
 		}
+	}
+}
+
+func TestStatusDisplaysConfiguredTargetLang(t *testing.T) {
+	for _, item := range []struct {
+		target string
+		want   string
+	}{
+		{"ja", "PLaMo: 接続成功 | en→ja | 待ち: 1"},
+		{"ko", "PLaMo: 接続成功 | en→ko | 待ち: 1"},
+		{"zh-hans", "PLaMo: 接続成功 | en→zh-hans | 待ち: 1"},
+	} {
+		t.Run("target-"+item.target, func(t *testing.T) {
+			app := New(context.Background(), config.Config{TargetLang: item.target}, nil, "", nil)
+			app.styles = newDisplayStyles(true)
+			app.Update(tea.WindowSizeMsg{Width: 120, Height: 24})
+			app.Update(statusMsg{status: monitor.Status{Server: "接続成功", Pending: 1, LastUpdate: "12:00:00"}})
+			content := app.View().Content
+			if !strings.Contains(content, item.want) {
+				t.Fatalf("status missing %q in %q", item.want, content)
+			}
+		})
 	}
 }

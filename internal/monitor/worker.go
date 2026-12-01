@@ -98,7 +98,7 @@ func (m *Monitor) translateSegment(fallback context.Context, job *Job, memo map[
 		return response
 	}
 	segment := job.Segments[job.NextIndex]
-	key := cache.Key(m.config.BaseURL, m.config.Model, m.config.Form, segment.Text)
+	key := cache.Key(m.config.BaseURL, m.config.Model, m.config.TargetLang, m.config.Form, segment.Text)
 	ctx := job.Ctx //nolint:contextcheck // per-generation context from schedule()
 	if ctx == nil {
 		ctx = fallback

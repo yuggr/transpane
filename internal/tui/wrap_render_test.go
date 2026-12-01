@@ -386,3 +386,100 @@ func TestHeaderFailureLabelsWrapOnNarrowTerminal(t *testing.T) {
 		}
 	}
 }
+
+func TestMultilingualWrapToggleResizeAndAnchor(t *testing.T) {
+	cases := []struct {
+		name       string
+		targetLang string
+		original   string
+		translated string
+	}{
+		{
+			name:       "korean",
+			targetLang: "ko",
+			original:   "Inspect the storage layer and verify atomic writes before merging.",
+			translated: "저장소 계층을 확인하고 병합 전에 원자적 쓰기가 올바르게 동작하는지 검증하세요.",
+		},
+		{
+			name:       "zh-hans",
+			targetLang: "zh-hans",
+			original:   "Inspect the storage layer and verify atomic writes before merging.",
+			translated: "请检查存储层，并在合并之前验证原子写入是否按预期工作。",
+		},
+		{
+			name:       "zh-hant",
+			targetLang: "zh-hant",
+			original:   "Inspect the storage layer and verify atomic writes before merging.",
+			translated: "請檢查儲存層，並在合併之前驗證原子寫入是否符合預期。",
+		},
+		{
+			name:       "european-diacritics",
+			targetLang: "de",
+			original:   "Verify café résumé über Größenordnung and tiếng Việt combining e\u0301.",
+			translated: "Überprüfen Sie die Größenordnung, le résumé d'été et tiếng Việt e\u0301 avant la fusion.",
+		},
+		{
+			name:       "arabic-rtl",
+			targetLang: "ar",
+			original:   "Inspect the storage layer and verify atomic writes before merging.",
+			translated: "راجع طبقة التخزين وتحقق من الكتابة الذرية قبل دمج التغييرات في المشروع.",
+		},
+	}
+
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			app := newTestApp()
+			app.config.TargetLang = item.targetLang
+			views := []monitor.View{
+				makeView("a1", strings.Repeat(item.original+" ", 6), domain.MessageKindAssistant, domain.TranslationStateTranslated, map[int]string{0: strings.Repeat(item.translated+" ", 6)}),
+				makeView("a2", strings.Repeat(item.original+" ", 6), domain.MessageKindAssistant, domain.TranslationStateTranslated, map[int]string{0: strings.Repeat(item.translated+" ", 6)}),
+				makeView("a3", item.original, domain.MessageKindAssistant, domain.TranslationStateTranslated, map[int]string{0: item.translated}),
+			}
+			app.Update(tea.WindowSizeMsg{Width: 40, Height: 12})
+			app.Update(resetMsg{views: views})
+			app.Update(statusMsg{status: monitor.Status{Server: "接続成功", Pending: 0, LastUpdate: "12:34:56"}})
+
+			for _, width := range []int{32, 40, 80} {
+				app.Update(tea.WindowSizeMsg{Width: width, Height: 12})
+				content := app.View().Content
+				lines := strings.Split(content, "\n")
+				if len(lines) > 12 {
+					t.Fatalf("width %d: height overflow %d", width, len(lines))
+				}
+				assertLinesFit(t, lines, width)
+			}
+
+			// Verify translated body appears without losing text, and original toggle restores original.
+			full := app.buildContent()
+			if !strings.Contains(strings.Join(strings.Fields(full), ""), strings.Join(strings.Fields(item.translated), "")) {
+				t.Fatalf("translated text damaged in buildContent: %q", full)
+			}
+
+			app.autoScroll = false
+			for _, entry := range app.ranges {
+				if entry.key.ID == "a2" {
+					app.viewport.SetYOffset(entry.start + 1)
+					break
+				}
+			}
+			beforeKey, _, ok := app.topAnchor()
+			if !ok || beforeKey.ID != "a2" {
+				t.Fatalf("anchor setup failed: %+v", beforeKey)
+			}
+
+			// Toggle original and back, then resize; anchor stays on a2.
+			app.Update(tea.KeyPressMsg{Code: 'o', Text: "o"})
+			if origContent := app.buildContent(); !strings.Contains(origContent, "[原文]") || !strings.Contains(strings.Join(strings.Fields(origContent), ""), strings.Join(strings.Fields(item.original), "")) {
+				t.Fatalf("original toggle failed: %q", origContent)
+			}
+			if key, _, ok := app.topAnchor(); !ok || key.ID != "a2" {
+				t.Fatalf("anchor lost after original toggle: %+v", key)
+			}
+			app.Update(tea.KeyPressMsg{Code: 'o', Text: "o"})
+			app.Update(tea.WindowSizeMsg{Width: 60, Height: 12})
+			if key, _, ok := app.topAnchor(); !ok || key.ID != "a2" {
+				t.Fatalf("anchor lost after resize: %+v", key)
+			}
+		})
+	}
+}
