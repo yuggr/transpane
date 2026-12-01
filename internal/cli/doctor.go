@@ -103,7 +103,11 @@ func (a *App) doctorCache(cfg config.Config) bool {
 }
 
 func (a *App) doctorTranslation(ctx context.Context, cfg config.Config) bool {
-	writef(a.stdout(), "翻訳サーバー: %s / model=%s / form=%s\n", printable(cfg.BaseURL), printable(cfg.Model), printable(cfg.Form))
+	if form := config.EffectiveForm(cfg.TargetLang, cfg.Form); form != "" {
+		writef(a.stdout(), "翻訳サーバー: %s / model=%s / lang=%s->%s / form=%s\n", printable(cfg.BaseURL), printable(cfg.Model), config.SourceLang, printable(cfg.TargetLang), printable(form))
+	} else {
+		writef(a.stdout(), "翻訳サーバー: %s / model=%s / lang=%s->%s\n", printable(cfg.BaseURL), printable(cfg.Model), config.SourceLang, printable(cfg.TargetLang))
+	}
 	listModels := a.ListModels
 	if listModels == nil {
 		listModels = defaultListModels

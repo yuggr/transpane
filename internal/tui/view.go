@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/yuggr/transpane/internal/config"
 	"github.com/yuggr/transpane/internal/domain"
 	"github.com/yuggr/transpane/internal/monitor"
 )
@@ -181,6 +182,13 @@ func (a *App) header(view monitor.View) string {
 	return strings.Join(parts, "  ")
 }
 
+func (a *App) targetLang() string {
+	if a.config.TargetLang != "" {
+		return a.config.TargetLang
+	}
+	return config.DefaultTargetLang
+}
+
 func (a *App) statusText() string {
 	text := ""
 	if a.status.Session != "" {
@@ -190,7 +198,7 @@ func (a *App) statusText() string {
 	if a.status.Error != "" {
 		text += " (" + a.status.Error + ")"
 	}
-	text += fmt.Sprintf(" | 待ち: %d | 最終更新: %s", a.status.Pending, a.status.LastUpdate)
+	text += fmt.Sprintf(" | %s→%s | 待ち: %d | 最終更新: %s", config.SourceLang, a.targetLang(), a.status.Pending, a.status.LastUpdate)
 	if a.status.Note != "" {
 		text += " | " + a.status.Note
 	}
