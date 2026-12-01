@@ -488,51 +488,18 @@ Go 版の開発・検証は `mise` で固定した toolchain を使います。
 ```bash
 mise install
 mise run check        # go vet + go test + golangci-lint
-mise run race         # CGO_ENABLED=1 go test -race ./...
-mise run fuzz         # 30 秒ずつの fuzz
-mise run vuln         # govulncheck
 mise run build        # CGO_ENABLED=0 Linux amd64
 ```
 
-リリースバイナリは CGO 不要です。`go mod verify`、`golangci-lint fmt --diff`、
-`git diff --check` も CI で実行します。Python 版は移植完了まで固定基点の
-オラクルとして残し、通常の Go CI は Python / uv を要求しません。
+環境構築、合成データを使った動作確認、テスト・CI・互換性 fixture の詳細は
+[開発者ガイド](https://github.com/yuggr/transpane/blob/main/docs/development.md) を参照してください。開発関連文書の役割分担は
+以下のとおりです。
 
-```text
-cmd/transpane/           # os.Exit, signal context
-internal/
-  cli/                   # 引数・doctor/sessions/inspect・TUI起動
-  config/                # 厳格TOML・XDG・URL allowlist
-  domain/                # 値型・ラベル・revision
-  transcript/            # 発見・抽出・byte offset reader/index
-  protection/            # Markdown AST・span・marker・分割/復元
-  cache/                 # SQLite・v2 length-prefixed key
-  translate/             # HTTP client
-  monitor/               # 状態所有・poll・scheduler
-  tui/                   # Bubble Tea 表示・キー・picker
-testdata/compat/         # 合成 fixture と Python oracle golden
-scripts/compat/          # 開発専用 Python oracle
-```
-
-### 実装上の判断
-
-- 翻訳単位は「翻訳対象ブロック内の 1 物理行」です。改行・接頭辞・マーカーを
-  構造的に保持するため、複数行ブロックや入れ子構造は原文のまま残します。
-- 監視・表示・キューの可変状態は `internal/monitor` の単一イベントループが所有します。
-  TUI はキーとサイズだけを渡し、不変 snapshot を受け取ります。
-- TUI のセッション選択は行単位です（同一 ID のファイルが複数ある場合でも
-  人間がファイルを選べます）。`--session` の重複 ID は仕様どおりエラーです。
-- provider 固有処理は発見・メタデータ解釈・イベント抽出だけです。HTTP、Markdown 保護、
-  キャッシュ、TUI は Codex / Claude Code で共通です。翻訳キャッシュのキーに provider を
-  含めないため、同一の保護済み英文は両者で再利用されます。
-- 翻訳ジョブの取消はセッション ID ではなく世代番号で行います。同じ raw ID を持つ
-  provider / ファイルへ切り替えても、旧世代の未送信本文を送ったり結果を混ぜたりしません。
-- Go の `net/http` は proxy を使わず redirect を追跡しません。connect 3 秒、
-  read idle 60 秒、要求全体 90 秒を適用します。既にサーバーへ渡った要求の停止は
-  保証しません。
-- Markdown 保護は goldmark AST と手続き的な span 判定を使います。Go RE2 に
-  ない lookbehind / backreference は前文字判定と同長 delimiter 走査で置き換え、
-  不確かな span は原文保持に倒します。
+- [開発者ガイド](https://github.com/yuggr/transpane/blob/main/docs/development.md): 環境構築、ビルド、合成検証、変更手順、mise タスク・CI、残存 Python 実装との位置付け
+- [現行実装の技術概要](https://github.com/yuggr/transpane/blob/main/docs/architecture.md): パッケージ構成、依存方向、transcript 読取、Monitor 状態所有、翻訳フロー、安全境界、TUI の責務
+- [保守性 Quality Gate](https://github.com/yuggr/transpane/blob/main/docs/quality-gate.md): 品質基準、必須・警告・診断、depguard、例外運用、マージ制御の正本
+- [AGENTS.md](https://github.com/yuggr/transpane/blob/main/AGENTS.md): 開発エージェントの行動規範とレビュー境界
+- [Go 移植設計書](https://github.com/yuggr/transpane/blob/main/docs/superpowers/specs/transpane-go-migration-design-v1.0.md): 承認済みの設計判断と互換性方針
 
 ## トラブルシューティング
 
