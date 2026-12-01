@@ -32,7 +32,7 @@ func makeView(id, text string, kind domain.MessageKind, state domain.Translation
 }
 
 func newTestApp() *App {
-	app := New(context.Background(), config.Config{}, nil, "", nil)
+	app := New(context.Background(), config.Config{TargetLang: config.DefaultTargetLang}, nil, "", nil)
 	app.styles = newDisplayStyles(true)
 	app.width = 100
 	app.height = 30
@@ -216,7 +216,6 @@ func TestStatusDisplaysConfiguredTargetLang(t *testing.T) {
 		target string
 		want   string
 	}{
-		{"", "PLaMo: 接続成功 | en→ja | 待ち: 1"},
 		{"ja", "PLaMo: 接続成功 | en→ja | 待ち: 1"},
 		{"ko", "PLaMo: 接続成功 | en→ko | 待ち: 1"},
 		{"zh-hans", "PLaMo: 接続成功 | en→zh-hans | 待ち: 1"},

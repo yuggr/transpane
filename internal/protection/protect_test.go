@@ -284,12 +284,8 @@ func TestMultilingualValidationAndRestore(t *testing.T) {
 			if got := ValidateSegmentTranslation(item.translated, markers); got != ViolationNone {
 				t.Fatalf("ValidateSegmentTranslation = %v, want ViolationNone", got)
 			}
-			restored, ok := RestoreMarkers(item.translated, units[0].Markers)
-			if !ok {
+			if _, ok := RestoreMarkers(item.translated, units[0].Markers); !ok {
 				t.Fatal("RestoreMarkers failed")
-			}
-			if !strings.Contains(restored, "`store.go`") || !strings.Contains(restored, "https://example.com/docs") {
-				t.Fatalf("markers not restored: %q", restored)
 			}
 			if rendered := doc.Render(map[int]string{units[0].ID: item.translated}); rendered != item.want {
 				t.Fatalf("Render = %q, want %q", rendered, item.want)

@@ -4,12 +4,10 @@ package config
 
 import (
 	"fmt"
-	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -45,19 +43,6 @@ const (
 )
 
 var translationKeys = []string{"base_url", "model", "target_lang", "form"}
-
-var allowedTranslationKeys = map[string]bool{
-	"base_url":    true,
-	"model":       true,
-	"target_lang": true,
-	"form":        true,
-}
-
-var rfc1918 = []netip.Prefix{
-	netip.MustParsePrefix("10.0.0.0/8"),
-	netip.MustParsePrefix("172.16.0.0/12"),
-	netip.MustParsePrefix("192.168.0.0/16"),
-}
 
 // Config is the resolved runtime configuration.
 type Config struct {
@@ -105,7 +90,7 @@ func LoadFrom(env map[string]string, home string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	if err := validateTopLevelKeys(data); err != nil {
+	if err := rejectUnknownKeys(data, "translation"); err != nil {
 		return Config{}, err
 	}
 	translation, err := translationTable(data)
@@ -115,22 +100,18 @@ func LoadFrom(env map[string]string, home string) (Config, error) {
 	if err := validateTranslationEntries(translation); err != nil {
 		return Config{}, err
 	}
-	resolved, err := resolveTranslation(translation)
-	if err != nil {
-		return Config{}, err
-	}
-	return Config{
+	cfg := Config{
 		CodexHome:          paths.codexHome,
 		SessionsRoot:       filepath.Join(paths.codexHome, "sessions"),
 		ClaudeHome:         paths.claudeHome,
 		ClaudeProjectsRoot: filepath.Join(paths.claudeHome, "projects"),
-		BaseURL:            resolved.baseURL,
-		Model:              resolved.model,
-		TargetLang:         resolved.targetLang,
-		Form:               resolved.form,
 		CachePath:          filepath.Join(paths.cacheHome, "transpane", "translations.sqlite3"),
 		ConfigPath:         existing,
-	}, nil
+	}
+	if err := applyTranslation(&cfg, translation); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
 }
 
 func resolveHome(env map[string]string, home string) string {
@@ -179,10 +160,10 @@ func loadConfigData(configPath string) (map[string]any, string, error) {
 	return data, existing, nil
 }
 
-func validateTopLevelKeys(data map[string]any) error {
+func rejectUnknownKeys(table map[string]any, allowed ...string) error {
 	unknown := make([]string, 0)
-	for key := range data {
-		if key != "translation" {
+	for key := range table {
+		if !slices.Contains(allowed, key) {
 			unknown = append(unknown, key)
 		}
 	}
@@ -206,15 +187,8 @@ func translationTable(data map[string]any) (map[string]any, error) {
 }
 
 func validateTranslationEntries(translation map[string]any) error {
-	unknown := make([]string, 0)
-	for key := range translation {
-		if !allowedTranslationKeys[key] {
-			unknown = append(unknown, key)
-		}
-	}
-	if len(unknown) > 0 {
-		sort.Strings(unknown)
-		return errorf("不明な設定項目です: %s", strings.Join(unknown, ", "))
+	if err := rejectUnknownKeys(translation, translationKeys...); err != nil {
+		return err
 	}
 	for _, key := range translationKeys {
 		if value, ok := translation[key]; ok {
@@ -226,36 +200,28 @@ func validateTranslationEntries(translation map[string]any) error {
 	return nil
 }
 
-type resolvedTranslation struct {
-	baseURL    string
-	model      string
-	targetLang string
-	form       string
-}
-
-func resolveTranslation(translation map[string]any) (resolvedTranslation, error) {
+func applyTranslation(cfg *Config, translation map[string]any) error {
 	model := strings.TrimSpace(stringValue(translation, "model"))
 	if model == "" {
-		return resolvedTranslation{}, errorf("translation.model は必須です（/v1/models の実IDを設定してください）")
+		return errorf("translation.model は必須です（/v1/models の実IDを設定してください）")
 	}
 	targetLang, err := resolveTargetLang(translation)
 	if err != nil {
-		return resolvedTranslation{}, err
+		return err
 	}
 	form, err := resolveForm(translation, targetLang)
 	if err != nil {
-		return resolvedTranslation{}, err
+		return err
 	}
 	baseURL, err := resolveBaseURL(translation)
 	if err != nil {
-		return resolvedTranslation{}, err
+		return err
 	}
-	return resolvedTranslation{
-		baseURL:    baseURL,
-		model:      model,
-		targetLang: targetLang,
-		form:       form,
-	}, nil
+	cfg.BaseURL = baseURL
+	cfg.Model = model
+	cfg.TargetLang = targetLang
+	cfg.Form = form
+	return nil
 }
 
 func resolveTargetLang(translation map[string]any) (string, error) {
@@ -324,101 +290,4 @@ func expandPath(path, home string) string {
 		return filepath.Join(home, path[2:])
 	}
 	return path
-}
-
-// ValidateBaseURL accepts only http, an IP literal, loopback or RFC1918, and
-// the /v1 path. Names, userinfo, query, fragment, public addresses, zones and
-// IPv4-mapped IPv6 are rejected.
-func ValidateBaseURL(raw string) (string, error) {
-	if raw == "" {
-		return "", errorf("translation.base_url が空です")
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return "", errorf("translation.base_url を解析できません")
-	}
-	if parsed.Scheme != "http" {
-		return "", errorf("translation.base_url は http:// で始まる必要があります")
-	}
-	if parsed.User != nil {
-		return "", errorf("translation.base_url に userinfo を含められません")
-	}
-	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
-		return "", errorf("translation.base_url に query/fragment を含められません")
-	}
-	if err := validateBaseURLPath(parsed); err != nil {
-		return "", err
-	}
-	address, err := validateBaseURLAddress(parsed)
-	if err != nil {
-		return "", err
-	}
-	port, err := normalizedPort(parsed)
-	if err != nil {
-		return "", err
-	}
-	hostPart := address.String()
-	if address.Is6() {
-		hostPart = "[" + hostPart + "]"
-	}
-	return fmt.Sprintf("http://%s:%s/v1", hostPart, port), nil
-}
-
-func validateBaseURLPath(parsed *url.URL) error {
-	path := strings.TrimRight(parsed.EscapedPath(), "/")
-	if path == "" {
-		path = "/"
-	}
-	if path != "/v1" {
-		return errorf("translation.base_url のパスは /v1 に限定されます")
-	}
-	return nil
-}
-
-func validateBaseURLAddress(parsed *url.URL) (netip.Addr, error) {
-	host := parsed.Hostname()
-	if host == "" {
-		return netip.Addr{}, errorf("translation.base_url にホストがありません")
-	}
-	address, err := netip.ParseAddr(host)
-	if err != nil {
-		return netip.Addr{}, errorf("translation.base_url は IP リテラルである必要があります")
-	}
-	if address.Zone() != "" {
-		return netip.Addr{}, errorf("translation.base_url に zone を含められません")
-	}
-	if !localOrPrivate(address) {
-		return netip.Addr{}, errorf("translation.base_url は loopback または RFC1918 のみ許可されます")
-	}
-	return address, nil
-}
-
-func normalizedPort(parsed *url.URL) (string, error) {
-	port := parsed.Port()
-	if port == "" {
-		return "80", nil
-	}
-	number, err := strconv.Atoi(port)
-	if err != nil || number <= 0 || number > 65535 {
-		return "", errorf("translation.base_url のポートが不正です")
-	}
-	return port, nil
-}
-
-func localOrPrivate(address netip.Addr) bool {
-	if address.Is4In6() || !address.IsValid() {
-		return false
-	}
-	if address.IsLoopback() {
-		return true
-	}
-	if !address.Is4() {
-		return false
-	}
-	for _, prefix := range rfc1918 {
-		if prefix.Contains(address) {
-			return true
-		}
-	}
-	return false
 }

@@ -115,8 +115,8 @@ func (c *readTimeoutConn) Read(buffer []byte) (int, error) {
 
 func (c *Client) systemPrompt() string {
 	prompt := "[plamo-translate]\nsource_lang=" + config.SourceLang + "\ntarget_lang=" + c.targetLang
-	if form := config.EffectiveForm(c.targetLang, c.form); form != "" {
-		prompt += "\nform=" + form
+	if c.form != "" {
+		prompt += "\nform=" + c.form
 	}
 	return prompt
 }

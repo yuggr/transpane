@@ -140,8 +140,8 @@ func TestTargetLangDefaultsAndSupportedCodes(t *testing.T) {
 		t.Fatalf("expected 52 official target languages, got list=%d map=%d", len(official), len(supportedTargetLangs))
 	}
 	for _, code := range official {
-		if !IsSupportedTargetLang(code) {
-			t.Fatalf("IsSupportedTargetLang(%q) = false", code)
+		if !supportedTargetLangs[code] {
+			t.Fatalf("supportedTargetLangs[%q] = false", code)
 		}
 		env, root := writeConfig(t, fmt.Sprintf("[translation]\nmodel = \"m\"\ntarget_lang = %q\n", code))
 		cfg, err := LoadFrom(env, root)
@@ -192,8 +192,8 @@ func TestTargetLangRejections(t *testing.T) {
 		})
 	}
 	for _, invalid := range []string{"", "en", "auto", "JA", "zh", "zh-CN", "pt", "ko\nform=polite"} {
-		if IsSupportedTargetLang(invalid) {
-			t.Fatalf("IsSupportedTargetLang(%q) = true", invalid)
+		if supportedTargetLangs[invalid] {
+			t.Fatalf("supportedTargetLangs[%q] = true", invalid)
 		}
 	}
 }

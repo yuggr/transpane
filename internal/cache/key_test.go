@@ -88,3 +88,38 @@ func TestKeySeparatedFromLegacyV1(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyV2PinnedVectors(t *testing.T) {
+	base := "http://127.0.0.1:1234/v1"
+	model := "plamo-3-translate-2b"
+	cases := []struct {
+		targetLang string
+		form       string
+		segment    string
+		want       string
+	}{
+		{
+			targetLang: "ja",
+			form:       "polite",
+			segment:    "hello",
+			want:       "92f0de4344755626f59b34d3993720648825f15ef2c8747e15d5394f57302fc2",
+		},
+		{
+			targetLang: "ko",
+			form:       "",
+			segment:    "hello",
+			want:       "6f4f8dda0ceae439d4485d1d865b91291b219978c3abb7b04e20bf78292094c8",
+		},
+		{
+			targetLang: "zh-hans",
+			form:       "",
+			segment:    "Save @@CJ0@@ now.",
+			want:       "19e6ef4530516244c4fa03fc9dbf20c301dcf983bb63decede8e97da37ee5b80",
+		},
+	}
+	for _, item := range cases {
+		if got := Key(base, model, item.targetLang, item.form, item.segment); got != item.want {
+			t.Fatalf("Key(%q, %q, %q) = %s, want %s", item.targetLang, item.form, item.segment, got, item.want)
+		}
+	}
+}

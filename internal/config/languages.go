@@ -59,12 +59,6 @@ var supportedTargetLangs = map[string]bool{
 	"zh-hant": true,
 }
 
-// IsSupportedTargetLang reports whether code is an accepted PLaMo 3 Translate
-// target language code (excluding en, because source_lang is fixed to en).
-func IsSupportedTargetLang(code string) bool {
-	return supportedTargetLangs[code]
-}
-
 // EffectiveForm returns form when targetLang is Japanese and form is a known
 // Japanese style. For all other target languages it returns "".
 func EffectiveForm(targetLang, form string) string {
