@@ -10,17 +10,20 @@ run = "go vet ./... && go test ./... && golangci-lint run ./..."
 [tasks."quality:advisory"]
 description = "Run non-blocking maintainability warnings"
 run = [
-  "bash scripts/quality/lint-advisory.sh",
-  "bash scripts/quality/file-lines.sh",
+  "go run ./scripts/quality advisory-lint",
+  "go run ./scripts/quality file-lines",
 ]
 
 [tasks."quality:selftest"]
 description = "Verify the quality gate detects synthetic violations"
-run = ["python3 scripts/quality/selftest.py", "python3 -m unittest discover -s scripts/quality"]
+run = [
+  "go run ./scripts/quality selftest",
+  "go test ./scripts/quality",
+]
 
 [tasks."quality:diagnose"]
 description = "Report base/head maintainability diagnostics with Omen"
-run = "mise x rust@1.92.0 cargo:omen-cli@5.1.0 -- bash scripts/quality/diagnose.sh"
+run = "mise x rust@1.92.0 cargo:omen-cli@5.1.0 -- go run ./scripts/quality diagnose"
 
 [tasks.race]
 description = "Run the race detector"
