@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -297,5 +298,247 @@ func TestDiagnoseUsesRequestedHeadAndRemovesWorktree(t *testing.T) {
 	worktrees := git("worktree", "list", "--porcelain")
 	if strings.Count(worktrees, "worktree ") != 1 {
 		t.Fatalf("leftover worktree:\n%s", worktrees)
+	}
+}
+
+func TestSelftestPreconditionFailureNeverPasses(t *testing.T) {
+	t.Parallel()
+
+	newTester := func(t *testing.T) (*selfTester, *bytes.Buffer) {
+		t.Helper()
+		tmp := t.TempDir()
+		r, err := os.OpenRoot(tmp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = r.Close() })
+		var buf bytes.Buffer
+		return &selfTester{tmp: tmp, tmpRoot: r, stdout: &buf}, &buf
+	}
+
+	t.Run("failed rename fails subsequent check even when cond is true", func(t *testing.T) {
+		t.Parallel()
+		st, buf := newTester(t)
+		st.mustRename("missing.go", "moved.go")
+		st.check("move passes", true, "")
+		if code := st.finish(); code != 1 {
+			t.Fatalf("finish() = %d, want 1\n%s", code, buf.String())
+		}
+		if strings.Contains(buf.String(), "PASS move passes") {
+			t.Fatalf("unexpected PASS after precondition failure:\n%s", buf.String())
+		}
+	})
+
+	t.Run("failed trailing remove fails selftest", func(t *testing.T) {
+		t.Parallel()
+		st, buf := newTester(t)
+		st.check("initial ok", true, "")
+		st.mustRemove("nonexistent.go")
+		if code := st.finish(); code != 1 {
+			t.Fatalf("finish() = %d, want 1\n%s", code, buf.String())
+		}
+		if !strings.Contains(buf.String(), "FAIL ") {
+			t.Fatalf("expected FAIL in output:\n%s", buf.String())
+		}
+	})
+
+	t.Run("failed removeAll fails subsequent check", func(t *testing.T) {
+		t.Parallel()
+		st, buf := newTester(t)
+		st.mustRemoveAll("../escape")
+		st.check("after removeAll", true, "")
+		if code := st.finish(); code != 1 {
+			t.Fatalf("finish() = %d, want 1\n%s", code, buf.String())
+		}
+		if strings.Contains(buf.String(), "PASS after removeAll") {
+			t.Fatalf("unexpected PASS after removeAll failure:\n%s", buf.String())
+		}
+	})
+
+	t.Run("failed write fails subsequent check", func(t *testing.T) {
+		t.Parallel()
+		st, buf := newTester(t)
+		if err := st.tmpRoot.MkdirAll("blocked", 0o750); err != nil {
+			t.Fatal(err)
+		}
+		st.mustWrite("blocked", "package x\n")
+		st.check("after write", true, "")
+		if code := st.finish(); code != 1 {
+			t.Fatalf("finish() = %d, want 1\n%s", code, buf.String())
+		}
+		if strings.Contains(buf.String(), "PASS after write") {
+			t.Fatalf("unexpected PASS after write failure:\n%s", buf.String())
+		}
+	})
+}
+
+func buildFakeGolangciLint(t *testing.T, dir string) string {
+	t.Helper()
+	srcDir := filepath.Join(dir, "fakelintsrc")
+	if err := os.MkdirAll(srcDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	src := `package main
+
+import (
+	"os"
+	"strconv"
+)
+
+func main() {
+	code, err := strconv.Atoi(os.Getenv("FAKE_LINT_EXIT"))
+	if err != nil {
+		os.Exit(2)
+	}
+	os.Exit(code)
+}
+`
+	if err := os.WriteFile(filepath.Join(srcDir, "main.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fakeBinDir := filepath.Join(dir, "fakebin")
+	if err := os.MkdirAll(fakeBinDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	outBin := filepath.Join(fakeBinDir, "golangci-lint")
+	res, err := defaultRunCmd(srcDir, nil, "go", "build", "-o", outBin, "main.go")
+	if err != nil || res.exitCode != 0 {
+		t.Fatalf("build fake golangci-lint failed: err=%v code=%d out=%s err=%s", err, res.exitCode, res.stdout, res.stderr)
+	}
+	return fakeBinDir
+}
+
+func TestCompiledBinaryExitCodes(t *testing.T) {
+	repo, err := repoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	bin := filepath.Join(tmp, "quality")
+	res, err := defaultRunCmd(repo, nil, "go", "build", "-o", bin, "./scripts/quality")
+	if err != nil || res.exitCode != 0 {
+		t.Fatalf("go build quality failed: err=%v code=%d out=%s err=%s", err, res.exitCode, res.stdout, res.stderr)
+	}
+
+	fakeBinDir := buildFakeGolangciLint(t, tmp)
+	if err := os.Symlink(bin, filepath.Join(fakeBinDir, "omen")); err != nil {
+		t.Fatal(err)
+	}
+	fakePath := fakeBinDir + string(os.PathListSeparator) + os.Getenv("PATH")
+
+	// Exit 0: normal file-lines run on the real repository.
+	res, err = defaultRunCmd(repo, filteredEnv(nil), bin, "file-lines")
+	if err != nil || res.exitCode != 0 {
+		t.Fatalf("file-lines exit = %d (err=%v), want 0\n%s%s", res.exitCode, err, res.stdout, res.stderr)
+	}
+
+	// Exit 1: selftest failure.
+	res, err = defaultRunCmd(repo, filteredEnv(map[string]string{"PATH": fakePath, "FAKE_LINT_EXIT": "1"}), bin, "selftest")
+	if err != nil || res.exitCode != 1 {
+		t.Fatalf("selftest failure exit = %d (err=%v), want 1\n%s%s", res.exitCode, err, res.stdout, res.stderr)
+	}
+
+	// Exit 2: measurement / execution errors across subcommands.
+	exit2Cases := []struct {
+		name string
+		env  map[string]string
+		args []string
+	}{
+		{"unknown subcommand", nil, []string{"unknown-subcommand"}},
+		{"file-lines missing cmd", nil, []string{"file-lines", tmp}},
+		{"advisory-lint tool failure", map[string]string{"PATH": fakePath, "FAKE_LINT_EXIT": "2"}, []string{"advisory-lint"}},
+		{"omen-report wrong version", map[string]string{"PATH": fakePath, "TRANSPANE_FAKE_OMEN": "wrong-version"}, []string{"omen-report", "--base", tmp, "--head", tmp}},
+		{"diagnose invalid ref", map[string]string{"BASE_REF": "nonexistent-ref-for-exit-test"}, []string{"diagnose", "--repo", repo}},
+	}
+	for _, tc := range exit2Cases {
+		res, err = defaultRunCmd(repo, filteredEnv(tc.env), bin, tc.args...)
+		if err != nil || res.exitCode != 2 {
+			t.Errorf("%s: exit = %d (err=%v), want 2\n%s%s", tc.name, res.exitCode, err, res.stdout, res.stderr)
+		}
+	}
+}
+
+func TestMiseTaskExitCodeContract(t *testing.T) {
+	if _, err := exec.LookPath("mise"); err != nil {
+		t.Skip("mise not in PATH")
+	}
+	repo, err := repoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoR, err := os.OpenRoot(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = repoR.Close() }()
+
+	miseRaw, err := repoR.ReadFile("mise.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(miseRaw), "go run ./scripts/quality") {
+		t.Fatalf("mise.toml must not use go run for quality tasks (crushes exit code 2 to 1)")
+	}
+
+	// Exit 0 through real mise run quality:advisory (also builds dist/quality).
+	res, err := defaultRunCmd(repo, filteredEnv(nil), "mise", "run", "quality:advisory")
+	if err != nil || res.exitCode != 0 {
+		t.Fatalf("mise run quality:advisory exit = %d (err=%v), want 0\n%s%s", res.exitCode, err, res.stdout, res.stderr)
+	}
+
+	// Non-1 tool error preserved through real mise run quality:advisory
+	// (golangci-lint exits 3 on missing config; go run would crush this to 1).
+	tmp := t.TempDir()
+	missingCfg := filepath.Join(tmp, "missing-advisory.yml")
+	res, err = defaultRunCmd(repo, filteredEnv(map[string]string{"QUALITY_ADVISORY_CONFIG": missingCfg}), "mise", "run", "quality:advisory")
+	if err != nil || res.exitCode != 3 {
+		t.Fatalf("mise run quality:advisory missing config exit = %d (err=%v), want 3\n%s%s", res.exitCode, err, res.stdout, res.stderr)
+	}
+
+	// Exit 2 through real mise x -- ./dist/quality diagnose when BASE_REF is invalid.
+	res, err = defaultRunCmd(repo, filteredEnv(map[string]string{"BASE_REF": "nonexistent-ref-for-exit-test"}), "mise", "x", "--", "./dist/quality", "diagnose")
+	if err != nil || res.exitCode != 2 {
+		t.Fatalf("mise x diagnose failure exit = %d (err=%v), want 2\n%s%s", res.exitCode, err, res.stdout, res.stderr)
+	}
+
+	// Exit 0 / 1 / 2 through real mise run invoking the compiled dist/quality binary.
+	fakeBinDir := buildFakeGolangciLint(t, tmp)
+	fakePath := fakeBinDir + string(os.PathListSeparator) + os.Getenv("PATH")
+	distBin := filepath.Join(repo, "dist", "quality")
+	taskCfg := "[tasks.ok]\nrun = \"" + distBin + " file-lines " + repo + "\"\n\n" +
+		"[tasks.selftest_fail]\nrun = \"" + distBin + " selftest\"\n\n" +
+		"[tasks.measure_err]\nrun = \"" + distBin + " file-lines " + tmp + "\"\n"
+	if err := os.WriteFile(filepath.Join(tmp, "mise.toml"), []byte(taskCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	miseBaseEnv := map[string]string{
+		"MISE_STATE_DIR":            filepath.Join(tmp, "mise-state"),
+		"MISE_CONFIG_DIR":           filepath.Join(tmp, "mise-config"),
+		"MISE_GLOBAL_CONFIG_FILE":   filepath.Join(tmp, "no-global.toml"),
+		"MISE_CEILING_PATHS":        filepath.Dir(tmp),
+		"MISE_TRUSTED_CONFIG_PATHS": tmp,
+	}
+
+	miseCases := []struct {
+		task     string
+		extraEnv map[string]string
+		wantExit int
+	}{
+		{"ok", nil, 0},
+		{"selftest_fail", map[string]string{"PATH": fakePath, "FAKE_LINT_EXIT": "1"}, 1},
+		{"measure_err", nil, 2},
+	}
+	for _, tc := range miseCases {
+		envMap := map[string]string{}
+		for k, v := range miseBaseEnv {
+			envMap[k] = v
+		}
+		for k, v := range tc.extraEnv {
+			envMap[k] = v
+		}
+		res, err = defaultRunCmd(tmp, filteredEnv(envMap), "mise", "run", tc.task)
+		if err != nil || res.exitCode != tc.wantExit {
+			t.Errorf("mise run %s: exit = %d (err=%v), want %d\n%s%s", tc.task, res.exitCode, err, tc.wantExit, res.stdout, res.stderr)
+		}
 	}
 }

@@ -16,6 +16,7 @@ type selfTester struct {
 	stdout   io.Writer
 	checks   int
 	failures []string
+	prepErr  error
 }
 
 func cmdSelftest(stdout, stderr io.Writer) int {
@@ -91,6 +92,9 @@ func (s *selfTester) runAll() {
 }
 
 func (s *selfTester) finish() int {
+	if s.prepErr != nil && len(s.failures) == 0 {
+		s.recordFail("fixture sandbox cleanup", fmt.Sprintf("fixture precondition failed: %v", s.prepErr))
+	}
 	_, _ = fmt.Fprintf(s.stdout, "\n%d/%d checks passed\n", s.checks-len(s.failures), s.checks)
 	if len(s.failures) > 0 {
 		_, _ = fmt.Fprintf(s.stdout, "failed: %s\n", strings.Join(s.failures, ", "))
@@ -100,11 +104,20 @@ func (s *selfTester) finish() int {
 }
 
 func (s *selfTester) check(name string, cond bool, detail string) {
-	s.checks++
+	if s.prepErr != nil {
+		s.recordFail(name, fmt.Sprintf("fixture precondition failed: %v", s.prepErr))
+		return
+	}
 	if cond {
+		s.checks++
 		_, _ = fmt.Fprintf(s.stdout, "PASS %s\n", name)
 		return
 	}
+	s.recordFail(name, detail)
+}
+
+func (s *selfTester) recordFail(name, detail string) {
+	s.checks++
 	s.failures = append(s.failures, name)
 	_, _ = fmt.Fprintf(s.stdout, "FAIL %s\n", name)
 	trimmed := strings.TrimSpace(detail)
@@ -113,6 +126,12 @@ func (s *selfTester) check(name string, cond bool, detail string) {
 	}
 	if trimmed != "" {
 		_, _ = fmt.Fprintf(s.stdout, "     %s\n", trimmed)
+	}
+}
+
+func (s *selfTester) failPrecondition(op, target string, err error) {
+	if err != nil && s.prepErr == nil {
+		s.prepErr = fmt.Errorf("%s %s: %w", op, target, err)
 	}
 }
 
@@ -135,16 +154,37 @@ func (s *selfTester) write(rel, body string) error {
 }
 
 func (s *selfTester) mustWrite(rel, body string) {
-	if err := s.write(rel, body); err != nil {
-		s.check("internal write "+rel, false, err.Error())
+	if s.prepErr != nil {
+		return
 	}
+	s.failPrecondition("write", rel, s.write(rel, body))
 }
 
-func (s *selfTester) remove(rel string) {
-	_ = s.tmpRoot.Remove(rel)
+func (s *selfTester) mustRename(oldRel, newRel string) {
+	if s.prepErr != nil {
+		return
+	}
+	s.failPrecondition("rename", oldRel+" -> "+newRel, s.tmpRoot.Rename(oldRel, newRel))
+}
+
+func (s *selfTester) mustRemove(rel string) {
+	if s.prepErr != nil {
+		return
+	}
+	s.failPrecondition("remove", rel, s.tmpRoot.Remove(rel))
+}
+
+func (s *selfTester) mustRemoveAll(rel string) {
+	if s.prepErr != nil {
+		return
+	}
+	s.failPrecondition("removeAll", rel, s.tmpRoot.RemoveAll(rel))
 }
 
 func (s *selfTester) runCmd(dir string, extraEnv map[string]string, name string, args ...string) (int, string) {
+	if s.prepErr != nil {
+		return -1, s.prepErr.Error()
+	}
 	env := filteredEnv(extraEnv)
 	res, err := defaultRunCmd(dir, env, name, args...)
 	if err != nil {

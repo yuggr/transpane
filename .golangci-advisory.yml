@@ -1,7 +1,7 @@
 version: "2"
 
 # Advisory checks. Findings are reported in CI but never fail the build.
-# The wrapper `go run ./scripts/quality advisory-lint` (scripts/quality/advisory.go)
+# The wrapper `./dist/quality advisory-lint` (scripts/quality/advisory.go)
 # maps "issues found" to exit 0 and keeps tool/configuration failures non-zero.
 issues:
   # Keep gocyclo and funlen findings on the same function line.

@@ -54,10 +54,10 @@ func (s *selfTester) verifyOneRealBaseline(e realBaselineEntry) {
 	}
 
 	s.mustWrite(rel, baselineSource(e.name, e.receiver, e.ceiling, e.pkg))
-	_ = s.tmpRoot.Rename(rel, moved)
+	s.mustRename(rel, moved)
 	code, out := s.lintRequired(s.tmp)
 	s.check(fmt.Sprintf("real baseline %s: move within package passes", e.name), code == 0, out)
-	s.remove(moved)
+	s.mustRemove(moved)
 
 	s.mustWrite(other, baselineSource(e.name, e.receiver, e.ceiling, "newpackage"))
 	code, out = s.lintRequired(s.tmp)
@@ -66,7 +66,7 @@ func (s *selfTester) verifyOneRealBaseline(e realBaselineEntry) {
 		code == 1 && strings.Contains(out, e.name) && strings.Contains(out, "gocognit"),
 		out,
 	)
-	s.remove(other)
+	s.mustRemove(other)
 }
 
 func (s *selfTester) verifyCognitiveCases() {
@@ -74,7 +74,7 @@ func (s *selfTester) verifyCognitiveCases() {
 	s.mustWrite("fixture/cognitive.go", "package fixture\n\n"+goFunc("CognitiveNew", 5, 2, 0))
 	code, out := s.lintRequired(s.tmp)
 	s.check("new cognitive violation is detected", code != 0 && strings.Contains(out, "CognitiveNew") && strings.Contains(out, "gocognit"), out)
-	s.remove("fixture/cognitive.go")
+	s.mustRemove("fixture/cognitive.go")
 
 	// 2. Only the body changes; the declaration line is identical.
 	s.mustWrite("fixture/body.go", "package fixture\n\n"+goFunc("BodyOnly", 5, 0, 0))
@@ -83,25 +83,25 @@ func (s *selfTester) verifyCognitiveCases() {
 	s.mustWrite("fixture/body.go", "package fixture\n\n"+goFunc("BodyOnly", 5, 2, 0))
 	code, out = s.lintRequired(s.tmp)
 	s.check("body-only change above 15 is detected", code != 0 && strings.Contains(out, "BodyOnly"), out)
-	s.remove("fixture/body.go")
+	s.mustRemove("fixture/body.go")
 
 	// 3. The violation is in an untouched file.
 	s.mustWrite("fixture/untouched.go", "package fixture\n\n"+goFunc("Untouched", 5, 2, 0))
 	s.mustWrite("fixture/changed.go", "package fixture\n\nfunc Changed(n int) int { return n + 2 }\n")
 	code, out = s.lintRequired(s.tmp)
 	s.check("violation outside the changed file is reported", code != 0 && strings.Contains(out, "untouched.go") && strings.Contains(out, "Untouched"), out)
-	s.remove("fixture/untouched.go")
-	s.remove("fixture/changed.go")
+	s.mustRemove("fixture/untouched.go")
+	s.mustRemove("fixture/changed.go")
 
 	// 4. Moving a file does not hide a clean file or a violation.
 	s.mustWrite("fixture/moved/clean.go", "package fixture\n\nfunc MovedClean(n int) int { return n + 3 }\n")
-	s.remove("fixture/clean.go")
+	s.mustRemove("fixture/clean.go")
 	code, out = s.lintRequired(s.tmp)
 	s.check("clean file move does not create a false positive", code == 0, out)
 	s.mustWrite("fixture/moved/cognitive.go", "package fixture\n\n"+goFunc("MovedBad", 5, 2, 0))
 	code, out = s.lintRequired(s.tmp)
 	s.check("moved violating file is still detected", code != 0 && strings.Contains(out, "MovedBad"), out)
-	_ = os.RemoveAll(filepath.Join(s.tmp, "fixture", "moved"))
+	s.mustRemoveAll("fixture/moved")
 	s.mustWrite("fixture/clean.go", "package fixture\n\nfunc Clean(n int) int { return n + 1 }\n")
 }
 
@@ -126,7 +126,7 @@ func (s *selfTester) verifyRenameAndBaselineCases() {
 	s.mustWrite("fixture/rename.go", "package fixture\n\n"+goFunc("AfterRename", 5, 0, 0))
 	code, out = s.lintRequired(s.tmp)
 	s.check("renaming a clean function does not create a false positive", code == 0, out)
-	s.remove("fixture/rename.go")
+	s.mustRemove("fixture/rename.go")
 
 	s.mustWrite("baseline.yml", syntheticBaselineYAML)
 	cfg := filepath.Join(s.tmp, "baseline.yml")
@@ -137,7 +137,7 @@ func (s *selfTester) verifyRenameAndBaselineCases() {
 	s.mustWrite("fixture/baseline.go", "package fixture\n\n"+goFunc("RenamedKept", 5, 5, 0))
 	code, out = s.lintWithConfig(cfg)
 	s.check("renaming a baselined function requires a baseline update", code != 0 && strings.Contains(out, "RenamedKept"), out)
-	s.remove("fixture/baseline.go")
+	s.mustRemove("fixture/baseline.go")
 
 	// 5. Reviewed baseline allows maintenance/improvement, not worsening.
 	s.mustWrite("fixture/baseline.go", "package fixture\n\n"+goFunc("BaselineKept", 5, 5, 0))
@@ -149,13 +149,13 @@ func (s *selfTester) verifyRenameAndBaselineCases() {
 	s.mustWrite("fixture/baseline.go", "package fixture\n\n"+goFunc("BaselineKept", 5, 6, 0))
 	code, out = s.lintWithConfig(cfg)
 	s.check("existing baseline worsening is detected", code != 0 && strings.Contains(out, "BaselineKept"), out)
-	s.remove("fixture/baseline.go")
+	s.mustRemove("fixture/baseline.go")
 
 	// 6. Normal addition at the ceiling (15) passes.
 	s.mustWrite("fixture/normal.go", "package fixture\n\n"+goFunc("NormalAdded", 5, 0, 0))
 	code, out = s.lintRequired(s.tmp)
 	s.check("normal addition at the ceiling passes", code == 0, out)
-	s.remove("fixture/normal.go")
+	s.mustRemove("fixture/normal.go")
 }
 
 type depguardCase struct {
@@ -191,7 +191,7 @@ func (s *selfTester) verifyDepguardCases() {
 		src := fmt.Sprintf("package %s\n\nimport _ \"github.com/yuggr/transpane/internal/%s\"\n", tc.pkg, tc.target)
 		s.mustWrite(probe, src)
 		code, out := s.lintRequired(s.tmp)
-		s.remove(probe)
+		s.mustRemove(probe)
 		ok := code == 0
 		if !tc.allowed {
 			ok = code != 0 && strings.Contains(out, "depguard") && strings.Contains(out, "internal/"+tc.target)
@@ -212,7 +212,7 @@ func (s *selfTester) verifyAdvisoryAndFileLength() {
 		s.exe, "advisory-lint", s.tmp,
 	)
 	s.check("advisory wrapper turns findings into exit 0", code == 0 && strings.Contains(out, "gocyclo"), out)
-	s.remove("fixture/advisory.go")
+	s.mustRemove("fixture/advisory.go")
 
 	// 9. File-length warnings separate 400 and 600 thresholds.
 	s.mustWrite("linecheck/cmd/at400.go", "package main\n"+strings.Repeat("// x\n", 399))
@@ -232,13 +232,11 @@ func (s *selfTester) verifyAdvisoryAndFileLength() {
 func (s *selfTester) verifyOmenFailureCases() {
 	// 10. Measurement failures are distinct from successful diagnostics.
 	fakebin := filepath.Join(s.tmp, "fakebin")
-	if err := os.MkdirAll(fakebin, 0o750); err != nil {
-		s.check("create fakebin", false, err.Error())
-		return
+	if s.prepErr == nil {
+		s.failPrecondition("mkdir", "fakebin", s.tmpRoot.MkdirAll("fakebin", 0o750))
 	}
-	if err := os.Symlink(s.exe, filepath.Join(fakebin, "omen")); err != nil {
-		s.check("symlink fake omen", false, err.Error())
-		return
+	if s.prepErr == nil {
+		s.failPrecondition("symlink", "fakebin/omen", os.Symlink(s.exe, filepath.Join(fakebin, "omen")))
 	}
 	fakePath := fakebin + string(os.PathListSeparator) + os.Getenv("PATH")
 
