@@ -6,7 +6,7 @@
 
 ## 製品の目的と対象外
 
-Transpane は、既存の Codex CLI および Claude Code CLI が出力する JSONL transcript を読み取り専用で監視し、許可された assistant の英語テキストをローカルの PLaMo 3 Translate サーバー（OpenAI 互換 HTTP API）で翻訳して表示する独立 TUI と診断 CLI である。
+Transpane は、既存の Codex CLI および Claude Code CLI が出力する JSONL transcript を読み取り専用で監視し、許可されたメッセージを表示するとともに、ユーザー入力以外の英語テキスト（assistant 応答および Codex の `Plan`）をローカルの PLaMo 3 Translate サーバー（OpenAI 互換 HTTP API）で翻訳して表示する独立 TUI と診断 CLI である。
 
 主な対象外は以下のとおり（詳細は [Go 移植設計書](superpowers/specs/transpane-go-migration-design-v1.0.md) §1.2 および [README.md](../README.md) を参照）。
 
@@ -145,9 +145,11 @@ flowchart TB
 
 ## 翻訳処理の流れ
 
+表示対象は allowlist で抽出した全メッセージ種別（`user`、`commentary`、`final`、`plan`、`assistant`）であり、翻訳対象はそのうち `MessageKindUser`（ユーザー入力）を除く種別（Codex の `commentary` / `final` / `plan` / `assistant`、および Claude Code の `assistant`）である。`MessageKindUser` は `TranslationStateSkipped` として原文表示のみ行い、翻訳サーバーへ送信しない（`internal/monitor/translation.go`、`internal/monitor/view.go`）。
+
 ```mermaid
 flowchart LR
-  Orig["抽出済み原文 (assistant)"] --> Protect["protection.ProtectDocument<br/>AST選別・除外判定・@@CJn@@保護・1000文字分割"]
+  Orig["翻訳対象メッセージ原文<br/>(user 以外: commentary / final / plan / assistant)"] --> Protect["protection.ProtectDocument<br/>AST選別・除外判定・@@CJn@@保護・1000文字分割"]
   Protect -- "対象外/除外" --> Fallback["原文維持 (skipped / partial)"]
   Protect -- "Segment" --> Memo["worker memo / SQLite cache<br/>v2 SHA-256 + Validate再確認"]
   Memo -- "hit" --> Assemble["セグメント結合・RestoreMarkers"]

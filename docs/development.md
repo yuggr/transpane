@@ -174,7 +174,12 @@ CLAUDE_CONFIG_DIR="$WORK/claude" \
   ./dist/transpane inspect --session claude:11111111-1111-4111-8111-111111111111
 ```
 
-対話端末（TTY）がある場合は、同じ環境変数で `./dist/transpane` を起動してセッション選択、翻訳表示、`o` / `r` / `h` / `s` / `q` の操作を確認できる。
+上の CLI コマンドで確認できる範囲は以下のとおりである。
+
+- `doctor`: 設定読込、root の読取権限、キャッシュ権限、`GET /v1/models` 接続とモデル ID の一致（翻訳本文は送信しない）
+- `sessions` / `inspect`: セッション発見、形式判定、イベント抽出件数の確認（HTTP 通信は行わない）
+
+`POST /v1/chat/completions` の翻訳送信、検証・キャッシュ保存、画面反映・キー操作（`o` / `r` / `h` / `s` / `q`）まで通して確認するには、対話端末（TTY）上で同じ環境変数を指定して `./dist/transpane` を起動し、セッションを選択する（自動テストでは `internal/monitor` と `internal/tui` のテストで検証している）。
 検証が終わったら mock サーバーを停止し、`rm -rf "$WORK"` で一時ディレクトリを削除する。
 
 ### 2. 実機検証（LM Studio と Codex / Claude Code CLI）
@@ -234,7 +239,7 @@ CLAUDE_CONFIG_DIR="$WORK/claude" \
 
 ### Go 実装と残存 Python 実装の位置付け
 
-- **現行実装（正本）**: `cmd/transpane/` と `internal/` 配下の Go コード。リリース物と通常の CI は Go のみで完結し、Python や `uv` を要求しない。
+- **現行実装（正本）**: `cmd/transpane/` と `internal/` 配下の Go コード。リリースバイナリおよび通常の Go テスト（`test` / `race` / `build`）は Python や `uv` を必要としない。ただし、CI の品質ゲート自己検証（`quality`）と Omen 診断（`diagnostics`）には `python3` が必要である。`uv` および旧 Python 実装の実行環境は通常の CI では不要である。
 - **残存 Python 実装**: `src/transpane/`、`tests/`、`pyproject.toml`、`uv.lock`。Go 移行時の基点オラクルとロールバック参照として残している。新機能追加先ではない。
 - **Python oracle**: `scripts/compat/oracle.py`。`testdata/compat/` の合成 fixture（`codex_paginated.jsonl`、`11111111-1111-4111-8111-111111111111.jsonl`、`markdown.md`）を Python 実装で処理し、`testdata/compat/golden.json` を出力する開発専用スクリプト。再生成する場合は `uv run python scripts/compat/oracle.py > testdata/compat/golden.json` を実行する（`uv` 環境が必要。キャッシュキーは Issue #12 で Go 版が v2 へ移行したため、`internal/compat/compat_test.go` は Codex/Claude 抽出と Markdown 保護の一致、および v2 キーが旧 v1 ハッシュと衝突しないことを検証する）。
 

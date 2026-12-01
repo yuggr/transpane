@@ -492,14 +492,14 @@ mise run build        # CGO_ENABLED=0 Linux amd64
 ```
 
 環境構築、合成データを使った動作確認、テスト・CI・互換性 fixture の詳細は
-[開発者ガイド](docs/development.md) を参照してください。開発関連文書の役割分担は
+[開発者ガイド](https://github.com/yuggr/transpane/blob/main/docs/development.md) を参照してください。開発関連文書の役割分担は
 以下のとおりです。
 
-- [開発者ガイド](docs/development.md): 環境構築、ビルド、合成検証、変更手順、mise タスク・CI、残存 Python 実装との位置付け
-- [現行実装の技術概要](docs/architecture.md): パッケージ構成、依存方向、transcript 読取、Monitor 状態所有、翻訳フロー、安全境界、TUI の責務
-- [保守性 Quality Gate](docs/quality-gate.md): 品質基準、必須・警告・診断、depguard、例外運用、マージ制御の正本
-- [AGENTS.md](AGENTS.md): 開発エージェントの行動規範とレビュー境界
-- [Go 移植設計書](docs/superpowers/specs/transpane-go-migration-design-v1.0.md): 承認済みの設計判断と互換性方針
+- [開発者ガイド](https://github.com/yuggr/transpane/blob/main/docs/development.md): 環境構築、ビルド、合成検証、変更手順、mise タスク・CI、残存 Python 実装との位置付け
+- [現行実装の技術概要](https://github.com/yuggr/transpane/blob/main/docs/architecture.md): パッケージ構成、依存方向、transcript 読取、Monitor 状態所有、翻訳フロー、安全境界、TUI の責務
+- [保守性 Quality Gate](https://github.com/yuggr/transpane/blob/main/docs/quality-gate.md): 品質基準、必須・警告・診断、depguard、例外運用、マージ制御の正本
+- [AGENTS.md](https://github.com/yuggr/transpane/blob/main/AGENTS.md): 開発エージェントの行動規範とレビュー境界
+- [Go 移植設計書](https://github.com/yuggr/transpane/blob/main/docs/superpowers/specs/transpane-go-migration-design-v1.0.md): 承認済みの設計判断と互換性方針
 
 ## トラブルシューティング
 
