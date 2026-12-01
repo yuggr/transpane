@@ -16,11 +16,11 @@ import (
 )
 
 const (
-	DefaultBaseURL = "http://127.0.0.1:1234/v1"
-	DefaultForm    = "polite"
+	DefaultBaseURL    = "http://127.0.0.1:1234/v1"
+	DefaultTargetLang = "ja"
+	DefaultForm       = "polite"
 
 	SourceLang = "en"
-	TargetLang = "ja"
 
 	CacheSchemaVersion       = 1
 	TranslationPolicyVersion = 1
@@ -46,6 +46,87 @@ const (
 
 var forms = map[string]bool{"polite": true, "plain": true}
 
+// supportedTargetLangs lists the 52 non-English target language codes supported
+// by PLaMo 3 Translate (source_lang is fixed to "en").
+var supportedTargetLangs = map[string]bool{
+	"ar":      true,
+	"az":      true,
+	"be":      true,
+	"bg":      true,
+	"bn":      true,
+	"ca":      true,
+	"ceb":     true,
+	"de":      true,
+	"es":      true,
+	"et":      true,
+	"eu":      true,
+	"fa":      true,
+	"fr":      true,
+	"gu":      true,
+	"he":      true,
+	"hi":      true,
+	"hr":      true,
+	"hu":      true,
+	"hy":      true,
+	"id":      true,
+	"it":      true,
+	"ja":      true,
+	"jv":      true,
+	"ka":      true,
+	"kk":      true,
+	"km":      true,
+	"ko":      true,
+	"lt":      true,
+	"lv":      true,
+	"ml":      true,
+	"mr":      true,
+	"ms":      true,
+	"my":      true,
+	"ne":      true,
+	"nl":      true,
+	"pa":      true,
+	"pl":      true,
+	"ru":      true,
+	"si":      true,
+	"sk":      true,
+	"sl":      true,
+	"sr":      true,
+	"sw":      true,
+	"ta":      true,
+	"te":      true,
+	"th":      true,
+	"tl":      true,
+	"ur":      true,
+	"uz":      true,
+	"vi":      true,
+	"zh-hans": true,
+	"zh-hant": true,
+}
+
+var translationKeys = []string{"base_url", "model", "target_lang", "form"}
+
+var allowedTranslationKeys = map[string]bool{
+	"base_url":    true,
+	"model":       true,
+	"target_lang": true,
+	"form":        true,
+}
+
+// IsSupportedTargetLang reports whether code is an accepted PLaMo 3 Translate
+// target language code (excluding en, because source_lang is fixed to en).
+func IsSupportedTargetLang(code string) bool {
+	return supportedTargetLangs[code]
+}
+
+// EffectiveForm returns form when targetLang is Japanese and form is a known
+// Japanese style. For all other target languages it returns "".
+func EffectiveForm(targetLang, form string) string {
+	if targetLang == DefaultTargetLang && forms[form] {
+		return form
+	}
+	return ""
+}
+
 var rfc1918 = []netip.Prefix{
 	netip.MustParsePrefix("10.0.0.0/8"),
 	netip.MustParsePrefix("172.16.0.0/12"),
@@ -60,6 +141,7 @@ type Config struct {
 	ClaudeProjectsRoot string
 	BaseURL            string
 	Model              string
+	TargetLang         string
 	Form               string
 	CachePath          string
 	ConfigPath         string // empty when no config file exists
@@ -107,7 +189,7 @@ func LoadFrom(env map[string]string, home string) (Config, error) {
 	if err := validateTranslationEntries(translation); err != nil {
 		return Config{}, err
 	}
-	model, form, baseURL, err := resolveTranslation(translation)
+	resolved, err := resolveTranslation(translation)
 	if err != nil {
 		return Config{}, err
 	}
@@ -116,9 +198,10 @@ func LoadFrom(env map[string]string, home string) (Config, error) {
 		SessionsRoot:       filepath.Join(paths.codexHome, "sessions"),
 		ClaudeHome:         paths.claudeHome,
 		ClaudeProjectsRoot: filepath.Join(paths.claudeHome, "projects"),
-		BaseURL:            baseURL,
-		Model:              model,
-		Form:               form,
+		BaseURL:            resolved.baseURL,
+		Model:              resolved.model,
+		TargetLang:         resolved.targetLang,
+		Form:               resolved.form,
 		CachePath:          filepath.Join(paths.cacheHome, "transpane", "translations.sqlite3"),
 		ConfigPath:         existing,
 	}, nil
@@ -199,7 +282,7 @@ func translationTable(data map[string]any) (map[string]any, error) {
 func validateTranslationEntries(translation map[string]any) error {
 	unknown := make([]string, 0)
 	for key := range translation {
-		if key != "base_url" && key != "model" && key != "form" {
+		if !allowedTranslationKeys[key] {
 			unknown = append(unknown, key)
 		}
 	}
@@ -207,7 +290,7 @@ func validateTranslationEntries(translation map[string]any) error {
 		sort.Strings(unknown)
 		return errorf("不明な設定項目です: %s", strings.Join(unknown, ", "))
 	}
-	for _, key := range []string{"base_url", "model", "form"} {
+	for _, key := range translationKeys {
 		if value, ok := translation[key]; ok {
 			if _, isString := value.(string); !isString {
 				return errorf("translation.%s は文字列である必要があります", key)
@@ -217,25 +300,68 @@ func validateTranslationEntries(translation map[string]any) error {
 	return nil
 }
 
-func resolveTranslation(translation map[string]any) (model, form, baseURL string, err error) {
-	model = strings.TrimSpace(stringValue(translation, "model"))
-	if model == "" {
-		return "", "", "", errorf("translation.model は必須です（/v1/models の実IDを設定してください）")
-	}
-	form, err = resolveForm(translation)
-	if err != nil {
-		return "", "", "", err
-	}
-	baseURL, err = resolveBaseURL(translation)
-	if err != nil {
-		return "", "", "", err
-	}
-	return model, form, baseURL, nil
+type resolvedTranslation struct {
+	baseURL    string
+	model      string
+	targetLang string
+	form       string
 }
 
-func resolveForm(translation map[string]any) (string, error) {
+func resolveTranslation(translation map[string]any) (resolvedTranslation, error) {
+	model := strings.TrimSpace(stringValue(translation, "model"))
+	if model == "" {
+		return resolvedTranslation{}, errorf("translation.model は必須です（/v1/models の実IDを設定してください）")
+	}
+	targetLang, err := resolveTargetLang(translation)
+	if err != nil {
+		return resolvedTranslation{}, err
+	}
+	form, err := resolveForm(translation, targetLang)
+	if err != nil {
+		return resolvedTranslation{}, err
+	}
+	baseURL, err := resolveBaseURL(translation)
+	if err != nil {
+		return resolvedTranslation{}, err
+	}
+	return resolvedTranslation{
+		baseURL:    baseURL,
+		model:      model,
+		targetLang: targetLang,
+		form:       form,
+	}, nil
+}
+
+func resolveTargetLang(translation map[string]any) (string, error) {
+	value, present := translation["target_lang"]
+	if !present {
+		return DefaultTargetLang, nil
+	}
+	targetLang := value.(string)
+	switch {
+	case targetLang == "":
+		return "", errorf("translation.target_lang が空です")
+	case targetLang == SourceLang:
+		return "", errorf("translation.target_lang に %q は指定できません（source_lang=%s 固定のため）", SourceLang, SourceLang)
+	case targetLang == "auto":
+		return "", errorf("translation.target_lang に \"auto\" は指定できません（翻訳先言語コードを明示してください）")
+	case !supportedTargetLangs[targetLang]:
+		return "", errorf("translation.target_lang が未対応です: %q（PLaMo 3 Translate 対応の小文字言語コードを指定してください）", targetLang)
+	default:
+		return targetLang, nil
+	}
+}
+
+func resolveForm(translation map[string]any, targetLang string) (string, error) {
+	value, present := translation["form"]
+	if targetLang != DefaultTargetLang {
+		if present {
+			return "", errorf("translation.form は target_lang = %q のときのみ指定できます（他の言語では削除してください）", DefaultTargetLang)
+		}
+		return "", nil
+	}
 	form := DefaultForm
-	if value, present := translation["form"]; present {
+	if present {
 		form = value.(string)
 	}
 	if !forms[form] {

@@ -15,7 +15,7 @@ import (
 
 func newClient(t *testing.T, url string, opts ...Option) *Client {
 	t.Helper()
-	return NewClient(url, "plamo-3-translate-2b", "polite", opts...)
+	return NewClient(url, "plamo-3-translate-2b", "ja", "polite", opts...)
 }
 
 func TestTranslateRequestAndResponse(t *testing.T) {
@@ -99,7 +99,7 @@ func TestConnectAndTimeout(t *testing.T) {
 	}
 	closedURL := "http://" + listener.Addr().String() + "/v1"
 	_ = listener.Close()
-	client := NewClient(closedURL, "m", "polite", WithTimeouts(500*time.Millisecond, 500*time.Millisecond, 1*time.Second))
+	client := NewClient(closedURL, "m", "ja", "polite", WithTimeouts(500*time.Millisecond, 500*time.Millisecond, 1*time.Second))
 	_, err := client.Translate(context.Background(), "Hello")
 	var failure *Failure
 	if !errors.As(err, &failure) || failure.Kind != ErrorKindConnect || !failure.ServerUnavailable() {
@@ -112,7 +112,7 @@ func TestConnectAndTimeout(t *testing.T) {
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"x"},"finish_reason":"stop"}]}`))
 	}))
 	defer slow.Close()
-	timeoutClient := NewClient(slow.URL+"/v1", "m", "polite", WithTimeouts(50*time.Millisecond, 50*time.Millisecond, 80*time.Millisecond))
+	timeoutClient := NewClient(slow.URL+"/v1", "m", "ja", "polite", WithTimeouts(50*time.Millisecond, 50*time.Millisecond, 80*time.Millisecond))
 	defer func() { _ = timeoutClient.Close() }()
 	_, err = timeoutClient.Translate(context.Background(), "Hello")
 	if !errors.As(err, &failure) || failure.Kind != ErrorKindTimeout || !failure.ServerUnavailable() {
@@ -223,5 +223,99 @@ func TestFailureLabelsAndServerUnavailable(t *testing.T) {
 		(&Failure{Kind: ErrorKindResponseSize}).ServerUnavailable() ||
 		(&Failure{Kind: ErrorKindEncoding}).ServerUnavailable() {
 		t.Fatal("server unavailable classification")
+	}
+}
+
+func TestSystemPromptMultilingualAndFormRules(t *testing.T) {
+	cases := []struct {
+		name       string
+		targetLang string
+		form       string
+		wantPrompt string
+	}{
+		{
+			name:       "ja-polite",
+			targetLang: "ja",
+			form:       "polite",
+			wantPrompt: "[plamo-translate]\nsource_lang=en\ntarget_lang=ja\nform=polite",
+		},
+		{
+			name:       "ja-plain",
+			targetLang: "ja",
+			form:       "plain",
+			wantPrompt: "[plamo-translate]\nsource_lang=en\ntarget_lang=ja\nform=plain",
+		},
+		{
+			name:       "ko-empty-form",
+			targetLang: "ko",
+			form:       "",
+			wantPrompt: "[plamo-translate]\nsource_lang=en\ntarget_lang=ko",
+		},
+		{
+			name:       "ko-ignores-supplied-form",
+			targetLang: "ko",
+			form:       "polite",
+			wantPrompt: "[plamo-translate]\nsource_lang=en\ntarget_lang=ko",
+		},
+		{
+			name:       "zh-hans-ignores-supplied-form",
+			targetLang: "zh-hans",
+			form:       "plain",
+			wantPrompt: "[plamo-translate]\nsource_lang=en\ntarget_lang=zh-hans",
+		},
+		{
+			name:       "zh-hant",
+			targetLang: "zh-hant",
+			form:       "",
+			wantPrompt: "[plamo-translate]\nsource_lang=en\ntarget_lang=zh-hant",
+		},
+		{
+			name:       "de-ignores-supplied-form",
+			targetLang: "de",
+			form:       "polite",
+			wantPrompt: "[plamo-translate]\nsource_lang=en\ntarget_lang=de",
+		},
+		{
+			name:       "ar",
+			targetLang: "ar",
+			form:       "plain",
+			wantPrompt: "[plamo-translate]\nsource_lang=en\ntarget_lang=ar",
+		},
+	}
+
+	for _, item := range cases {
+		t.Run(item.name, func(t *testing.T) {
+			var capturedSystem string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, _ := io.ReadAll(r.Body)
+				var payload struct {
+					Messages []struct {
+						Role    string `json:"role"`
+						Content string `json:"content"`
+					} `json:"messages"`
+				}
+				_ = json.Unmarshal(raw, &payload)
+				if len(payload.Messages) > 0 {
+					capturedSystem = payload.Messages[0].Content
+				}
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`))
+			}))
+			defer server.Close()
+
+			client := NewClient(server.URL+"/v1", "plamo-3-translate-2b", item.targetLang, item.form)
+			defer func() { _ = client.Close() }()
+			if _, err := client.Translate(context.Background(), "Hello"); err != nil {
+				t.Fatal(err)
+			}
+			if capturedSystem != item.wantPrompt {
+				t.Fatalf("system prompt = %q, want %q", capturedSystem, item.wantPrompt)
+			}
+			if item.targetLang != "ja" && strings.Contains(capturedSystem, "form=") {
+				t.Fatalf("non-ja prompt unexpectedly included form=: %q", capturedSystem)
+			}
+			if strings.Contains(capturedSystem, "plamo-3-translate-2b") {
+				t.Fatalf("model leaked into system prompt: %q", capturedSystem)
+			}
+		})
 	}
 }

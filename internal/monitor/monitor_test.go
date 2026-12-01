@@ -191,6 +191,7 @@ func testConfig(t *testing.T) config.Config {
 		ClaudeProjectsRoot: filepath.Join(root, "claude", "projects"),
 		BaseURL:            "http://127.0.0.1:1234/v1",
 		Model:              "m",
+		TargetLang:         config.DefaultTargetLang,
 		Form:               "polite",
 		CachePath:          filepath.Join(root, "cache", "transpane", "translations.sqlite3"),
 	}
@@ -281,7 +282,7 @@ func codexSession(t *testing.T, cfg config.Config, id string) domain.SessionInfo
 
 func newMonitor(t *testing.T, cfg config.Config, transport http.RoundTripper, listener *testListener) *Monitor {
 	t.Helper()
-	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form, translate.WithTransport(transport))
+	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(transport))
 	monitor := New(context.Background(), cfg, listener, Options{Client: client, PollInterval: 20 * time.Millisecond})
 	t.Cleanup(func() { _ = monitor.Close() })
 	return monitor
@@ -616,7 +617,7 @@ func TestStaleReconnectResultIgnoredAfterSwitch(t *testing.T) {
 		}
 		return 200, ""
 	}}
-	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form, translate.WithTransport(fake))
+	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(fake))
 	monitor := New(context.Background(), cfg, listener, Options{
 		Client:       client,
 		PollInterval: 10 * time.Millisecond,
@@ -682,7 +683,7 @@ func TestMonitorInvalidMarkerIsNotCached(t *testing.T) {
 		return 200, `{"choices":[{"message":{"content":"マーカーなし"},"finish_reason":"stop"}]}`
 	}}
 	instance := cache.Open(cfg.CachePath)
-	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form, translate.WithTransport(fake))
+	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(fake))
 	monitor := New(context.Background(), cfg, listener, Options{
 		Client: client, Cache: instance, PollInterval: 10 * time.Millisecond,
 		ReaderFactory: func(domain.SessionInfo) reader { return scripted },
@@ -722,7 +723,7 @@ func TestMonitorInvalidCachedValueIsRefetched(t *testing.T) {
 		return 200, string(body)
 	}}
 	monitor := New(context.Background(), cfg, listener, Options{
-		Client:        translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form, translate.WithTransport(fake)),
+		Client:        translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(fake)),
 		Cache:         instance,
 		PollInterval:  10 * time.Millisecond,
 		ReaderFactory: func(domain.SessionInfo) reader { return scripted },

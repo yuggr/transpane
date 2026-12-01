@@ -161,7 +161,7 @@ func (a *App) runTUI(ctx context.Context, cfg config.Config, sessionID, cwd stri
 }
 
 func defaultListModels(ctx context.Context, cfg config.Config) ([]string, error) {
-	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.Form)
+	client := translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form)
 	defer func() { _ = client.Close() }()
 	return client.ListModels(ctx)
 }
