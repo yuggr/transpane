@@ -3,56 +3,35 @@ package cache
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"strings"
+	"io"
+	"strconv"
+
+	"github.com/yuggr/transpane/internal/config"
 )
 
-// Key returns the SHA-256 of the Python-compatible 8-element JSON list.
-func Key(baseURL, model, form, protectedSegment string) string {
-	parts := []string{
-		"1", "1", quote(baseURL), quote(model), `"en"`, `"ja"`, quote(form), quote(protectedSegment),
+// Key returns the v2 SHA-256 cache key over the 8 canonical length-prefixed
+// translation contract fields.
+func Key(baseURL, model, targetLang, form, protectedSegment string) string {
+	hasher := sha256.New()
+	var lenBuf [32]byte
+	nul := [1]byte{0}
+	fields := [8]string{
+		strconv.Itoa(config.CacheSchemaVersion),
+		strconv.Itoa(config.TranslationPolicyVersion),
+		baseURL,
+		model,
+		config.SourceLang,
+		targetLang,
+		config.EffectiveForm(targetLang, form),
+		protectedSegment,
 	}
-	material := "[" + strings.Join(parts, ", ") + "]"
-	sum := sha256.Sum256([]byte(material))
-	return hex.EncodeToString(sum[:])
-}
-
-func quote(value string) string {
-	var builder strings.Builder
-	builder.WriteByte('"')
-	for _, r := range value {
-		switch r {
-		case '"':
-			builder.WriteString(`\"`)
-		case '\\':
-			builder.WriteString(`\\`)
-		case '\b':
-			builder.WriteString(`\b`)
-		case '\f':
-			builder.WriteString(`\f`)
-		case '\n':
-			builder.WriteString(`\n`)
-		case '\r':
-			builder.WriteString(`\r`)
-		case '\t':
-			builder.WriteString(`\t`)
-		default:
-			if r < 0x20 {
-				builder.WriteString(`\u00`)
-				// r < 0x20 here, so the byte conversion is exact.
-				builder.WriteByte(hexDigit(byte(r) >> 4))  //nolint:gosec // bounded control rune
-				builder.WriteByte(hexDigit(byte(r) & 0xf)) //nolint:gosec // bounded control rune
-			} else {
-				builder.WriteRune(r)
-			}
-		}
+	for _, field := range fields {
+		prefix := strconv.AppendInt(lenBuf[:0], int64(len(field)), 10)
+		prefix = append(prefix, ':')
+		_, _ = hasher.Write(prefix)
+		_, _ = io.WriteString(hasher, field)
+		_, _ = hasher.Write(nul[:])
 	}
-	builder.WriteByte('"')
-	return builder.String()
-}
-
-func hexDigit(value byte) byte {
-	if value < 10 {
-		return '0' + value
-	}
-	return 'a' + value - 10
+	var sum [sha256.Size]byte
+	return hex.EncodeToString(hasher.Sum(sum[:0]))
 }

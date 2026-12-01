@@ -81,18 +81,19 @@ func (l *testListener) noteSeen(part string) bool {
 }
 
 type fakeTransport struct {
-	mu         sync.Mutex
-	posts      int
-	gets       int
-	texts      []string
-	handler    func(text string) (status int, body string)
-	gate       chan struct{}
-	gateText   string
-	started    chan string
-	getGate    chan struct{}
-	getStarted chan struct{}
-	getDone    chan struct{}
-	getFail    bool
+	mu            sync.Mutex
+	posts         int
+	gets          int
+	texts         []string
+	systemPrompts []string
+	handler       func(text string) (status int, body string)
+	gate          chan struct{}
+	gateText      string
+	started       chan string
+	getGate       chan struct{}
+	getStarted    chan struct{}
+	getDone       chan struct{}
+	getFail       bool
 }
 
 func (f *fakeTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -125,12 +126,17 @@ func (f *fakeTransport) RoundTrip(request *http.Request) (*http.Response, error)
 		} `json:"messages"`
 	}
 	_ = json.Unmarshal(raw, &body)
+	systemPrompt := ""
 	text := ""
+	if len(body.Messages) > 0 {
+		systemPrompt = body.Messages[0].Content
+	}
 	if len(body.Messages) > 1 {
 		text = body.Messages[1].Content
 	}
 	f.mu.Lock()
 	f.posts++
+	f.systemPrompts = append(f.systemPrompts, systemPrompt)
 	f.texts = append(f.texts, text)
 	gate, started := f.gate, f.started
 	handler := f.handler
@@ -697,7 +703,7 @@ func TestMonitorInvalidMarkerIsNotCached(t *testing.T) {
 	})
 	doc := protection.ProtectDocument(message.Original)
 	segment := doc.TranslatableUnits()[0].Segments[0].Text
-	if _, ok := instance.Get(cache.Key(cfg.BaseURL, cfg.Model, cfg.Form, segment)); ok {
+	if _, ok := instance.Get(cache.Key(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, segment)); ok {
 		t.Fatal("invalid marker output was cached")
 	}
 }
@@ -711,7 +717,7 @@ func TestMonitorInvalidCachedValueIsRefetched(t *testing.T) {
 	}
 	instance := cache.Open(cfg.CachePath)
 	segment := protection.ProtectDocument(message.Original).TranslatableUnits()[0].Segments[0]
-	key := cache.Key(cfg.BaseURL, cfg.Model, cfg.Form, segment.Text)
+	key := cache.Key(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, segment.Text)
 	const invalid = "壊れた訳"
 	instance.Put(key, invalid, timestampNow())
 	listener := &testListener{}
@@ -948,5 +954,137 @@ func TestMonitorSecretNotSent(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if fake.postCount() != 0 {
 		t.Fatalf("secret sent: %d", fake.postCount())
+	}
+}
+
+func TestMonitorMultilingualCacheReuseAndTargetLangIsolation(t *testing.T) {
+	baseCfg := testConfig(t)
+	writeCodex(t, baseCfg, "t", []map[string]any{
+		codexMeta("t", "paginated"),
+		codexAgent("a1", "Inspect `store.go` and run tests."),
+		codexAgent("a2", "Inspect `store.go` and run tests."),
+	})
+	session := codexSession(t, baseCfg, "t")
+
+	langs := []struct {
+		code       string
+		form       string
+		wantPrompt string
+		prefix     string
+	}{
+		{"ja", "polite", "[plamo-translate]\nsource_lang=en\ntarget_lang=ja\nform=polite", "JA:"},
+		{"ko", "", "[plamo-translate]\nsource_lang=en\ntarget_lang=ko", "KO:"},
+		{"zh-hans", "", "[plamo-translate]\nsource_lang=en\ntarget_lang=zh-hans", "ZH-HANS:"},
+		{"zh-hant", "", "[plamo-translate]\nsource_lang=en\ntarget_lang=zh-hant", "ZH-HANT:"},
+		{"de", "", "[plamo-translate]\nsource_lang=en\ntarget_lang=de", "DE:"},
+	}
+
+	for _, lang := range langs {
+		cfg := baseCfg
+		cfg.TargetLang = lang.code
+		cfg.Form = lang.form
+
+		// First run: translates once (memo shares a1 and a2) and persists to SQLite.
+		firstTransport := &fakeTransport{handler: func(text string) (int, string) {
+			body, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{
+				"message":       map[string]any{"content": lang.prefix + text},
+				"finish_reason": "stop",
+			}}})
+			return 200, string(body)
+		}}
+		first := New(context.Background(), cfg, &testListener{}, Options{
+			Client:       translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(firstTransport)),
+			PollInterval: 20 * time.Millisecond,
+		})
+		first.Start(&session)
+		waitUntil(t, 5*time.Second, func() bool {
+			views := first.Views()
+			return len(views) == 2 && allSettled(views)
+		})
+		views := first.Views()
+		wantDisplay := lang.prefix + "Inspect `store.go` and run tests."
+		if views[0].State != domain.TranslationStateTranslated || views[0].DisplayText() != wantDisplay || views[1].DisplayText() != wantDisplay {
+			_ = first.Close()
+			t.Fatalf("lang=%s unexpected views: %q / %q", lang.code, views[0].DisplayText(), views[1].DisplayText())
+		}
+		if firstTransport.postCount() != 1 {
+			_ = first.Close()
+			t.Fatalf("lang=%s expected 1 POST (memo + no cross-lang cache hit), got %d", lang.code, firstTransport.postCount())
+		}
+		firstTransport.mu.Lock()
+		gotPrompt := firstTransport.systemPrompts[0]
+		firstTransport.mu.Unlock()
+		if gotPrompt != lang.wantPrompt {
+			_ = first.Close()
+			t.Fatalf("lang=%s prompt = %q, want %q", lang.code, gotPrompt, lang.wantPrompt)
+		}
+		_ = first.Close()
+
+		// Second run (restart with same SQLite DB): 0 HTTP POSTs, same restored output.
+		secondTransport := &fakeTransport{}
+		second := New(context.Background(), cfg, &testListener{}, Options{
+			Client:       translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(secondTransport)),
+			PollInterval: 20 * time.Millisecond,
+		})
+		second.Start(&session)
+		waitUntil(t, 5*time.Second, func() bool {
+			views := second.Views()
+			return len(views) == 2 && allSettled(views)
+		})
+		if secondTransport.postCount() != 0 {
+			_ = second.Close()
+			t.Fatalf("lang=%s restart did not hit persistent cache: posts=%d", lang.code, secondTransport.postCount())
+		}
+		if got := second.Views()[0].DisplayText(); got != wantDisplay {
+			_ = second.Close()
+			t.Fatalf("lang=%s cached display = %q, want %q", lang.code, got, wantDisplay)
+		}
+		_ = second.Close()
+	}
+}
+
+func TestMonitorMultilingualInvalidMarkerAndProtection(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.TargetLang = "ko"
+	cfg.Form = ""
+	writeCodex(t, cfg, "t", []map[string]any{
+		codexMeta("t", "paginated"),
+		codexAgent("a1", "Use sk-abcdefghijklmnopqrstuvwx now."),
+		codexAgent("a2", "これは日本語です"),
+		codexAgent("a3", "Read `a.py` now."),
+	})
+	listener := &testListener{}
+	fake := &fakeTransport{handler: func(string) (int, string) {
+		return 200, `{"choices":[{"message":{"content":"마커가 없습니다"},"finish_reason":"stop"}]}`
+	}}
+	instance := cache.Open(cfg.CachePath)
+	monitor := New(context.Background(), cfg, listener, Options{
+		Client:       translate.NewClient(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, translate.WithTransport(fake)),
+		Cache:        instance,
+		PollInterval: 20 * time.Millisecond,
+	})
+	t.Cleanup(func() { _ = monitor.Close() })
+	session := codexSession(t, cfg, "t")
+	monitor.Start(&session)
+	waitUntil(t, 5*time.Second, func() bool {
+		views := monitor.Views()
+		return len(views) == 3 && allSettled(views)
+	})
+	if fake.postCount() != 1 {
+		t.Fatalf("expected only non-secret non-CJK message to POST, got %d", fake.postCount())
+	}
+	views := monitor.Views()
+	if views[0].State != domain.TranslationStateSkipped || views[1].State != domain.TranslationStateSkipped {
+		t.Fatalf("secret/japanese skip broken for non-ja: %+v %+v", views[0].State, views[1].State)
+	}
+	if views[2].State != domain.TranslationStateFailed {
+		t.Fatalf("expected failed state for missing marker: %+v", views[2])
+	}
+	if _, ok := views[2].ErrorLabels["マーカー欠落"]; !ok {
+		t.Fatalf("missing #14 failure label: %+v", views[2].ErrorLabels)
+	}
+	segment := protection.ProtectDocument("Read `a.py` now.").TranslatableUnits()[0].Segments[0].Text
+	if _, ok := instance.Get(cache.Key(cfg.BaseURL, cfg.Model, cfg.TargetLang, cfg.Form, segment)); ok {
+		t.Fatal("invalid marker output was cached for non-ja target")
 	}
 }

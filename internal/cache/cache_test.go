@@ -174,13 +174,33 @@ func TestPythonCreatedDatabaseFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := Open(path)
-	defer func() { _ = cache.Close() }()
 	if !cache.Status().Available {
 		t.Fatalf("fixture disabled: %s", cache.Status().Message)
 	}
-	key := Key("http://127.0.0.1:1234/v1", "plamo-3-translate-2b", "polite", "hello")
-	if got, ok := cache.Get(key); !ok || got != "PYTHON" {
-		t.Fatalf("%q %v", got, ok)
+	const legacyV1Key = "8f1899a2a426e162b566d6a00f2e975b4da89ce0a3af98a0a67edf17563db380"
+	if got, ok := cache.Get(legacyV1Key); !ok || got != "PYTHON" {
+		t.Fatalf("legacy v1 row missing or altered: %q %v", got, ok)
+	}
+	v2Key := Key("http://127.0.0.1:1234/v1", "plamo-3-translate-2b", "ja", "polite", "hello")
+	if got, ok := cache.Get(v2Key); ok {
+		t.Fatalf("v2 key unexpectedly hit legacy v1 row: %q", got)
+	}
+	cache.Put(v2Key, "こんにちは", "2026-12-01T00:00:00+00:00")
+	if got, ok := cache.Get(v2Key); !ok || got != "こんにちは" {
+		t.Fatalf("v2 get failed: %q %v", got, ok)
+	}
+	_ = cache.Close()
+
+	reopened := Open(path)
+	defer func() { _ = reopened.Close() }()
+	if !reopened.Status().Available {
+		t.Fatalf("reopen disabled: %s", reopened.Status().Message)
+	}
+	if got, ok := reopened.Get(legacyV1Key); !ok || got != "PYTHON" {
+		t.Fatalf("legacy v1 row lost after v2 write: %q %v", got, ok)
+	}
+	if got, ok := reopened.Get(v2Key); !ok || got != "こんにちは" {
+		t.Fatalf("v2 row lost after reopen: %q %v", got, ok)
 	}
 }
 

@@ -23,7 +23,7 @@ const (
 	SourceLang = "en"
 
 	CacheSchemaVersion       = 1
-	TranslationPolicyVersion = 1
+	TranslationPolicyVersion = 2
 
 	PollIntervalSeconds        = 0.25
 	SessionListIntervalSeconds = 2.0
