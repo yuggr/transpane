@@ -10,6 +10,7 @@ import (
 	"github.com/yuggr/transpane/internal/cache"
 	"github.com/yuggr/transpane/internal/config"
 	"github.com/yuggr/transpane/internal/domain"
+	"github.com/yuggr/transpane/internal/protection"
 	"github.com/yuggr/transpane/internal/transcript"
 	"github.com/yuggr/transpane/internal/translate"
 )
@@ -107,6 +108,7 @@ type translationResponse struct {
 	ok                bool
 	translated        string
 	errKind           string
+	violation         protection.Violation
 	status            int
 	reconnect         bool
 	reconnectOK       bool

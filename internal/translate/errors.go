@@ -7,15 +7,19 @@ import "fmt"
 type ErrorKind string
 
 const (
-	ErrorKindConnect    ErrorKind = "connect"
-	ErrorKindTimeout    ErrorKind = "timeout"
-	ErrorKindHTTP       ErrorKind = "http"
-	ErrorKindInvalid    ErrorKind = "invalid"
-	ErrorKindEmpty      ErrorKind = "empty"
-	ErrorKindIncomplete ErrorKind = "incomplete"
-	ErrorKindCancelled  ErrorKind = "cancelled"
+	ErrorKindConnect ErrorKind = "connect"
+	ErrorKindTimeout ErrorKind = "timeout"
+	ErrorKindHTTP    ErrorKind = "http"
+	// ErrorKindInvalid reports a malformed API response, not a rejected translation.
+	ErrorKindInvalid      ErrorKind = "invalid"
+	ErrorKindResponseSize ErrorKind = "response_size"
+	ErrorKindEncoding     ErrorKind = "response_encoding"
+	ErrorKindEmpty        ErrorKind = "empty"
+	ErrorKindIncomplete   ErrorKind = "incomplete"
+	ErrorKindCancelled    ErrorKind = "cancelled"
 )
 
+// Label is the user-facing name of the failure.
 func (k ErrorKind) Label() string {
 	switch k {
 	case ErrorKindConnect:
@@ -25,7 +29,11 @@ func (k ErrorKind) Label() string {
 	case ErrorKindHTTP:
 		return "HTTPエラー"
 	case ErrorKindInvalid:
-		return "応答形式不正"
+		return "API応答形式不正"
+	case ErrorKindResponseSize:
+		return "応答サイズ超過"
+	case ErrorKindEncoding:
+		return "応答文字コード不正"
 	case ErrorKindEmpty:
 		return "空応答"
 	case ErrorKindIncomplete:

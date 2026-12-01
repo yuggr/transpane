@@ -365,3 +365,24 @@ func TestRenderedViewPreservesBlankLinesAndIndent(t *testing.T) {
 		t.Fatalf("tab indentation lost: %q", content)
 	}
 }
+
+func TestHeaderFailureLabelsWrapOnNarrowTerminal(t *testing.T) {
+	view := makeView("a1", "Body.", domain.MessageKindAssistant, domain.TranslationStateFailed, nil)
+	view.ErrorLabels["マーカー順序不一致"] = struct{}{}
+	view.ErrorLabels["API応答形式不正"] = struct{}{}
+	for _, width := range []int{20, 30, 40} {
+		app := appAtSize(t, width, 24, view)
+		content := app.View().Content
+		for _, line := range strings.Split(content, "\n") {
+			if got := ansi.StringWidth(line); got > width {
+				t.Fatalf("width %d: rendered width %d for %q", width, got, line)
+			}
+		}
+		normalized := strings.Join(strings.Fields(ansi.Strip(content)), "")
+		for _, want := range []string{"マーカー順序不一致", "API応答形式不正"} {
+			if !strings.Contains(normalized, want) {
+				t.Fatalf("width %d: label %q lost in %q", width, want, content)
+			}
+		}
+	}
+}

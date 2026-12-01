@@ -135,8 +135,8 @@ func (m *Monitor) applyTranslationFailure(job *Job, response translationResponse
 	if view != nil {
 		delete(view.Pending, job.Ref.UnitID)
 		view.Failed[job.Ref.UnitID] = struct{}{}
-		if response.errKind != "" && response.errKind != "cancelled" {
-			view.ErrorLabels[translate.ErrorKind(response.errKind).Label()] = struct{}{}
+		if label := failureLabel(response); label != "" {
+			view.ErrorLabels[label] = struct{}{}
 		}
 		view.RefreshState()
 		m.updated(view)
@@ -147,6 +147,18 @@ func (m *Monitor) applyTranslationFailure(job *Job, response translationResponse
 	m.lastUpdate = time.Now().Format("15:04:05")
 	m.emitStatus()
 	m.dispatch()
+}
+
+// failureLabel names the observed failure. Validation violations are owned by
+// the protection layer; the other kinds are transport or API failures.
+func failureLabel(response translationResponse) string {
+	if response.violation != protection.ViolationNone {
+		return response.violation.Label()
+	}
+	if response.errKind == "" || response.errKind == "cancelled" {
+		return ""
+	}
+	return translate.ErrorKind(response.errKind).Label()
 }
 
 func (m *Monitor) applyTranslationSegment(job *Job, response translationResponse) {

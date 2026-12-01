@@ -63,10 +63,13 @@ func TestFailureClassification(t *testing.T) {
 		{"500", 500, "{}", ErrorKindHTTP},
 		{"404", 404, "{}", ErrorKindHTTP},
 		{"notjson", 200, "not json", ErrorKindInvalid},
+		{"missingchoices", 200, `{}`, ErrorKindInvalid},
 		{"emptychoices", 200, `{"choices":[]}`, ErrorKindInvalid},
 		{"empty", 200, `{"choices":[{"message":{"content":"  "},"finish_reason":"stop"}]}`, ErrorKindEmpty},
 		{"incomplete", 200, `{"choices":[{"message":{"content":"done"},"finish_reason":"length"}]}`, ErrorKindIncomplete},
 		{"badcontent", 200, `{"choices":[{"message":{"content":3},"finish_reason":"stop"}]}`, ErrorKindInvalid},
+		{"invalidutf8", 200, "{\"choices\":\"\xff\"}", ErrorKindEncoding},
+		{"oversize", 200, strings.Repeat("x", maxResponseBytes+1), ErrorKindResponseSize},
 	}
 	for _, item := range cases {
 		t.Run(item.name, func(t *testing.T) {
@@ -176,7 +179,7 @@ func TestResponseBodyCap(t *testing.T) {
 	defer func() { _ = client.Close() }()
 	_, err := client.Translate(context.Background(), "Hello")
 	var failure *Failure
-	if !errors.As(err, &failure) || failure.Kind != ErrorKindInvalid {
+	if !errors.As(err, &failure) || failure.Kind != ErrorKindResponseSize {
 		t.Fatalf("%v", err)
 	}
 }
@@ -198,12 +201,27 @@ func TestCancelledContext(t *testing.T) {
 }
 
 func TestFailureLabelsAndServerUnavailable(t *testing.T) {
-	if ErrorKindConnect.Label() != "接続失敗" || ErrorKindInvalid.Label() != "応答形式不正" {
-		t.Fatal("labels")
+	labels := map[ErrorKind]string{
+		ErrorKindConnect:      "接続失敗",
+		ErrorKindTimeout:      "タイムアウト",
+		ErrorKindHTTP:         "HTTPエラー",
+		ErrorKindInvalid:      "API応答形式不正",
+		ErrorKindResponseSize: "応答サイズ超過",
+		ErrorKindEncoding:     "応答文字コード不正",
+		ErrorKindEmpty:        "空応答",
+		ErrorKindIncomplete:   "応答未完了",
+		ErrorKindCancelled:    "取消",
+	}
+	for kind, label := range labels {
+		if kind.Label() != label {
+			t.Fatalf("%s label %q want %q", kind, kind.Label(), label)
+		}
 	}
 	if !(&Failure{Kind: ErrorKindHTTP, Status: 503}).ServerUnavailable() ||
 		(&Failure{Kind: ErrorKindHTTP, Status: 404}).ServerUnavailable() ||
-		(&Failure{Kind: ErrorKindInvalid}).ServerUnavailable() {
+		(&Failure{Kind: ErrorKindInvalid}).ServerUnavailable() ||
+		(&Failure{Kind: ErrorKindResponseSize}).ServerUnavailable() ||
+		(&Failure{Kind: ErrorKindEncoding}).ServerUnavailable() {
 		t.Fatal("server unavailable classification")
 	}
 }

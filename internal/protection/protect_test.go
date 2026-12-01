@@ -56,22 +56,22 @@ func TestValidation(t *testing.T) {
 	cases := []struct {
 		text    string
 		markers []string
-		want    bool
+		want    Violation
 	}{
-		{"訳 @@CJ0@@ です", []string{"@@CJ0@@"}, true},
-		{"訳 です", []string{"@@CJ0@@"}, false},
-		{"@@CJ0@@ @@CJ0@@", []string{"@@CJ0@@"}, false},
-		{"@@CJ1@@ @@CJ0@@", []string{"@@CJ0@@", "@@CJ1@@"}, false},
-		{"@@CJ9@@", []string{"@@CJ0@@"}, false},
-		{"", nil, false},
-		{"line\nbreak", nil, false},
-		{"\x07bell", nil, false},
-		{"- injected list", nil, false},
-		{"```code", nil, false},
+		{"訳 @@CJ0@@ です", []string{"@@CJ0@@"}, ViolationNone},
+		{"訳 です", []string{"@@CJ0@@"}, ViolationMarkerMissing},
+		{"@@CJ0@@ @@CJ0@@", []string{"@@CJ0@@"}, ViolationMarkerDuplicate},
+		{"@@CJ1@@ @@CJ0@@", []string{"@@CJ0@@", "@@CJ1@@"}, ViolationMarkerOrder},
+		{"@@CJ9@@", []string{"@@CJ0@@"}, ViolationMarkerUnknown},
+		{"", nil, ViolationEmpty},
+		{"line\nbreak", nil, ViolationNewline},
+		{"\x07bell", nil, ViolationControl},
+		{"- injected list", nil, ViolationStructure},
+		{"```code", nil, ViolationStructure},
 	}
 	for _, item := range cases {
 		if got := ValidateSegmentTranslation(item.text, item.markers); got != item.want {
-			t.Fatalf("%q: got %v", item.text, got)
+			t.Fatalf("%q: got %v want %v", item.text, got, item.want)
 		}
 	}
 }
