@@ -1,11 +1,18 @@
 package main
 
 import (
+	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 )
+
+//go:embed fixtures/codex_paginated.jsonl
+var codexFixture []byte
+
+//go:embed fixtures/11111111-1111-4111-8111-111111111111.jsonl
+var claudeFixture []byte
 
 type sandbox struct {
 	rootDir    string
@@ -15,7 +22,7 @@ type sandbox struct {
 	claudeHome string
 }
 
-func prepareSandbox(repoRoot, baseURL, model string) (*sandbox, error) {
+func prepareSandbox(baseURL, model string) (*sandbox, error) {
 	workDir, err := os.MkdirTemp("", "transpane-verify-*")
 	if err != nil {
 		return nil, fmt.Errorf("create temp dir: %w", err)
@@ -26,12 +33,6 @@ func prepareSandbox(repoRoot, baseURL, model string) (*sandbox, error) {
 			_ = os.RemoveAll(workDir)
 		}
 	}()
-
-	srcRoot, err := os.OpenRoot(repoRoot)
-	if err != nil {
-		return nil, fmt.Errorf("open repo root: %w", err)
-	}
-	defer func() { _ = srcRoot.Close() }()
 
 	dstRoot, err := os.OpenRoot(workDir)
 	if err != nil {
@@ -47,7 +48,7 @@ func prepareSandbox(repoRoot, baseURL, model string) (*sandbox, error) {
 		baseURL,
 		model,
 	)
-	if err := populateSandboxFiles(srcRoot, dstRoot, configBody); err != nil {
+	if err := populateSandboxFiles(dstRoot, configBody); err != nil {
 		return nil, err
 	}
 
@@ -80,22 +81,14 @@ func createSandboxDirs(dst *os.Root) error {
 	return nil
 }
 
-func populateSandboxFiles(src, dst *os.Root, configBody string) error {
-	codexData, err := src.ReadFile("testdata/compat/codex_paginated.jsonl")
-	if err != nil {
-		return fmt.Errorf("read codex fixture: %w", err)
-	}
-	claudeData, err := src.ReadFile("testdata/compat/11111111-1111-4111-8111-111111111111.jsonl")
-	if err != nil {
-		return fmt.Errorf("read claude fixture: %w", err)
-	}
+func populateSandboxFiles(dst *os.Root, configBody string) error {
 	if err := dst.WriteFile("config/transpane/config.toml", []byte(configBody), 0o600); err != nil {
 		return fmt.Errorf("write config.toml: %w", err)
 	}
-	if err := dst.WriteFile("codex/sessions/2026/11/25/rollout-2026-11-25-compat.jsonl", codexData, 0o600); err != nil {
+	if err := dst.WriteFile("codex/sessions/2026/11/25/rollout-2026-11-25-compat.jsonl", codexFixture, 0o600); err != nil {
 		return fmt.Errorf("write codex fixture: %w", err)
 	}
-	if err := dst.WriteFile("claude/projects/demo/11111111-1111-4111-8111-111111111111.jsonl", claudeData, 0o600); err != nil {
+	if err := dst.WriteFile("claude/projects/demo/11111111-1111-4111-8111-111111111111.jsonl", claudeFixture, 0o600); err != nil {
 		return fmt.Errorf("write claude fixture: %w", err)
 	}
 	return nil

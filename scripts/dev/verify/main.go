@@ -146,7 +146,7 @@ func withVerifyEnv(ctx context.Context, deps cliDeps, stderr io.Writer, fn func(
 		}
 	}()
 
-	sb, err := prepareSandbox(root, srv.BaseURL(), defaultModel)
+	sb, err := prepareSandbox(srv.BaseURL(), defaultModel)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "verify: prepare sandbox: %v\n", err)
 		return 1

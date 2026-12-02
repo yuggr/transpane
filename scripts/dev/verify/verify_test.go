@@ -137,12 +137,8 @@ func TestMockHandlerChatCompletions(t *testing.T) {
 func TestPrepareSandboxAndEnv(t *testing.T) {
 	t.Parallel()
 
-	root, err := repoRoot()
-	if err != nil {
-		t.Fatalf("repoRoot: %v", err)
-	}
 	baseURL := "http://127.0.0.1:45678/v1"
-	sb, err := prepareSandbox(root, baseURL, defaultModel)
+	sb, err := prepareSandbox(baseURL, defaultModel)
 	if err != nil {
 		t.Fatalf("prepareSandbox: %v", err)
 	}
@@ -173,33 +169,19 @@ func TestPrepareSandboxAndEnv(t *testing.T) {
 		t.Errorf("cache perm = %#o, want 0700", perm)
 	}
 
-	srcRoot, err := os.OpenRoot(root)
-	if err != nil {
-		t.Fatalf("open repo root: %v", err)
-	}
-	defer func() { _ = srcRoot.Close() }()
-
-	wantCodex, err := srcRoot.ReadFile("testdata/compat/codex_paginated.jsonl")
-	if err != nil {
-		t.Fatalf("read source codex fixture: %v", err)
-	}
 	gotCodex, err := os.ReadFile(filepath.Join(sb.codexHome, "sessions", "2026", "11", "25", "rollout-2026-11-25-compat.jsonl"))
 	if err != nil {
 		t.Fatalf("read sandbox codex fixture: %v", err)
 	}
-	if !bytes.Equal(gotCodex, wantCodex) {
+	if !bytes.Equal(gotCodex, codexFixture) || !strings.Contains(string(gotCodex), `"compat-codex"`) {
 		t.Errorf("codex fixture mismatch")
 	}
 
-	wantClaude, err := srcRoot.ReadFile("testdata/compat/11111111-1111-4111-8111-111111111111.jsonl")
-	if err != nil {
-		t.Fatalf("read source claude fixture: %v", err)
-	}
 	gotClaude, err := os.ReadFile(filepath.Join(sb.claudeHome, "projects", "demo", "11111111-1111-4111-8111-111111111111.jsonl"))
 	if err != nil {
 		t.Fatalf("read sandbox claude fixture: %v", err)
 	}
-	if !bytes.Equal(gotClaude, wantClaude) {
+	if !bytes.Equal(gotClaude, claudeFixture) || !strings.Contains(string(gotClaude), `"11111111-1111-4111-8111-111111111111"`) {
 		t.Errorf("claude fixture mismatch")
 	}
 
