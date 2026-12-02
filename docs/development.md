@@ -9,7 +9,7 @@
 
 | 文書・設定 | 役割 | 更新責任 |
 |---|---|---|
-| [README.md](../README.md) | 利用者向けの導入・設定・操作手順（#8 で別途再構成予定） | 利用者向け仕様の変更時 |
+| [README.md](../README.md) | 利用者向けの導入・設定・操作手順 | 利用者向け仕様の変更時 |
 | `docs/development.md`（本書） | 開発環境構築、ビルド、検証、変更・PR 手順 | 開発手順・タスク・CI 導線の変更時 |
 | [docs/architecture.md](architecture.md) | 現行 Go 実装のパッケージ構成、データフロー、契約 | 実装構造・責務・安全境界の変更時 |
 | [docs/quality-gate.md](quality-gate.md) | 品質基準、必須・警告・診断、例外、マージ制御の正本 | 品質ゲート方針変更時（要明示レビュー） |
@@ -30,7 +30,6 @@ Windows ネイティブ、Linux arm64、macOS は未確認・未保証とする�
 - `git`
 - `mise`（Go ツールチェーンのバージョン固定に使用）
 - `gcc` または C コンパイラ（`mise run race` の `CGO_ENABLED=1` 実行に必要）
-- `python3`（`mise run quality:selftest`、`mise run quality:diagnose`、およびローカル mock 検証に使用）
 - `uv`（任意。Python oracle の再生成や旧 Python テストを実行する場合のみ必要）
 
 Go、`golangci-lint`、`govulncheck` の固定バージョンは [mise.toml](../mise.toml) を正本とする。
@@ -106,44 +105,48 @@ EOF
 2. 別ターミナルで `127.0.0.1:18080` に OpenAI 互換の mock サーバーを起動する。
 
 ```bash
-python3 - <<'PY'
-import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
+MOCK=$(mktemp /tmp/transpane-mock-XXXXXX.go)
+trap 'rm -f "$MOCK"' EXIT
+cat <<'EOF' > "$MOCK"
+package main
 
-class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path != "/v1/models":
-            self.send_error(404)
-            return
-        body = json.dumps({"data": [{"id": "plamo-3-translate-2b"}]}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(body)
+import (
+	"encoding/json"
+	"log"
+	"net/http"
+)
 
-    def do_POST(self):
-        if self.path != "/v1/chat/completions":
-            self.send_error(404)
-            return
-        length = int(self.headers.get("Content-Length", "0"))
-        req = json.loads(self.rfile.read(length).decode("utf-8"))
-        user_text = req["messages"][-1]["content"]
-        body = json.dumps({
-            "choices": [{
-                "finish_reason": "stop",
-                "message": {"content": f"[mock-ja] {user_text}"},
-            }]
-        }).encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, fmt, *args):
-        pass
-
-HTTPServer(("127.0.0.1", 18080), Handler).serve_forever()
-PY
+func main() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]string{{"id": "plamo-3-translate-2b"}},
+		})
+	})
+	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) == 0 {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		userText := req.Messages[len(req.Messages)-1].Content
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]string{"content": "[mock-ja] " + userText},
+			}},
+		})
+	})
+	log.Fatal(http.ListenAndServe("127.0.0.1:18080", mux))
+}
+EOF
+mise exec -- go run "$MOCK"
 ```
 
 3. 環境変数を一時ディレクトリへ向け、`doctor`・`sessions`・`inspect` を実行する。
@@ -215,9 +218,10 @@ CLAUDE_CONFIG_DIR="$WORK/claude" \
 | `mise run fuzz` | 保護・transcript・URL 検証の 5 fuzz target を各 30 秒実行 | parser・protection・URL 検証の変更時 |
 | `mise run vuln` | `govulncheck ./...` で既知脆弱性を検査 | 依存更新時、PR 前 |
 | `mise run build` | `CGO_ENABLED=0 GOOS=linux GOARCH=amd64` で静的バイナリ `dist/transpane` を生成 | PR 前、ビルド・CLI 変更時 |
-| `mise run quality:advisory` | 非ブロッキング警告（`gocyclo`、`funlen`、本番 Go ファイル行数）を報告 | 本番 Go コード変更時 |
-| `mise run quality:selftest` | 合成コードで品質ゲートの検出能力を自己検証 | 品質設定・検査スクリプト変更時、PR 前 |
-| `mise run quality:diagnose` | `BASE_REF`（既定 `origin/main`）と `HEAD` を Omen で比較診断（初回は Rust/Omen ビルドに数分かかる） | 複雑な変更の診断時（コミット済み HEAD を対象） |
+| `mise run quality:build` | 品質ゲート CLI（`./scripts/quality`）を `dist/quality` へビルド | `quality:*` タスクが自動で事前実行 |
+| `mise run quality:advisory` | `./dist/quality` で非ブロッキング警告（`gocyclo`、`funlen`、本番 Go ファイル行数）を報告 | 本番 Go コード変更時 |
+| `mise run quality:selftest` | `./dist/quality selftest` と `go test ./scripts/quality` で品質ゲートの検出能力を自己検証 | 品質設定・検査コード変更時、PR 前 |
+| `mise run quality:diagnose` | `BASE_REF`（既定 `origin/main`）と `HEAD` を `./dist/quality diagnose` 経由の Omen で比較診断（初回は Rust/Omen ビルドに数分かかる） | 複雑な変更の診断時（コミット済み HEAD を対象） |
 | `mise exec -- golangci-lint fmt --diff` | `gofumpt`・`goimports` の差分を確認 | PR 前（CI `test` ジョブで実行） |
 | `mise exec -- go mod verify` | `go.mod` / `go.sum` の整合性を確認 | 依存変更時、PR 前（CI `test` ジョブで実行） |
 | `git diff --check` | 末尾空白やコンフリクトマーカーを検査 | PR 前（CI `test` ジョブで実行） |
@@ -239,7 +243,7 @@ CLAUDE_CONFIG_DIR="$WORK/claude" \
 
 ### Go 実装と残存 Python 実装の位置付け
 
-- **現行実装（正本）**: `cmd/transpane/` と `internal/` 配下の Go コード。リリースバイナリおよび通常の Go テスト（`test` / `race` / `build`）は Python や `uv` を必要としない。ただし、CI の品質ゲート自己検証（`quality`）と Omen 診断（`diagnostics`）には `python3` が必要である。`uv` および旧 Python 実装の実行環境は通常の CI では不要である。
+- **現行実装（正本）**: `cmd/transpane/` と `internal/` 配下の Go コード、および `scripts/quality/` の Go 製品質ゲート CLI。リリースバイナリおよび通常の CI（`test` / `quality` / `diagnostics` / `race` / `build`）は Python や `uv` を必要としない。
 - **残存 Python 実装**: `src/transpane/`、`tests/`、`pyproject.toml`、`uv.lock`。Go 移行時の基点オラクルとロールバック参照として残している。新機能追加先ではない。
 - **Python oracle**: `scripts/compat/oracle.py`。`testdata/compat/` の合成 fixture（`codex_paginated.jsonl`、`11111111-1111-4111-8111-111111111111.jsonl`、`markdown.md`）を Python 実装で処理し、`testdata/compat/golden.json` を出力する開発専用スクリプト。再生成する場合は `uv run python scripts/compat/oracle.py > testdata/compat/golden.json` を実行する（`uv` 環境が必要。キャッシュキーは Issue #12 で Go 版が v2 へ移行したため、`internal/compat/compat_test.go` は Codex/Claude 抽出と Markdown 保護の一致、および v2 キーが旧 v1 ハッシュと衝突しないことを検証する）。
 
@@ -253,7 +257,7 @@ CLAUDE_CONFIG_DIR="$WORK/claude" \
 | 依存スモークテスト | `go test ./internal/deps` | goldmark、go-toml、modernc.org/sqlite、bubbletea/viewport の基本動作確認 |
 | 競合検出 | `mise run race` | Monitor・Catalog・TUI 間のデータ競合検出 |
 | Fuzz テスト | `mise run fuzz` | `FuzzProtect`、`FuzzValidate`、`FuzzDecodeObject`、`FuzzLineSplitter`、`FuzzValidateBaseURL` の境界入力検証 |
-| 品質ゲート自己検証 | `mise run quality:selftest` | `scripts/quality/selftest.py` と `test_omen_report.py` による検査定義の検証 |
+| 品質ゲート自己検証 | `mise run quality:selftest` | `./dist/quality selftest` と `go test ./scripts/quality` による検査定義の検証 |
 | 旧 Python テスト（任意） | `uv run pytest` | 残存 Python 実装の参照確認（通常 Go 開発では不要） |
 
 ## トラブルシューティング・権限・未確認環境
@@ -264,9 +268,9 @@ CLAUDE_CONFIG_DIR="$WORK/claude" \
 |---|---|
 | `go: command not found` または想定外の Go 版が使われる | `mise install` 後、`mise exec -- ...` または `mise activate` 済みのシェルで実行する。CI と揃える場合は `GOTOOLCHAIN=local` を付ける |
 | `mise run race` が失敗する | `-race` は `CGO_ENABLED=1` と C コンパイラ（`gcc`）を必要とする。C コンパイラの導入を確認する |
-| `mise run quality:diagnose` が初回非常に遅い、または未コミット変更が反映されない | 初回のみ `mise.toml` で固定した Rust と `omen-cli` を `mise x` でソースビルドする（導入時の実測で約 4 分）。また `diagnose.sh` はコミット済み `HEAD` を `git archive` して比較するため、計測したい変更をコミットしてから実行する |
+| `mise run quality:diagnose` が初回非常に遅い、または未コミット変更が反映されない | 初回のみ `mise.toml` で固定した Rust と `omen-cli` を `mise x` でソースビルドする（導入時の実測で約 4 分）。また `./dist/quality diagnose`（`scripts/quality/diagnose.go`）はコミット済み `HEAD` を `git archive` して比較するため、計測したい変更をコミットしてから実行する |
 | 合成検証で `キャッシュディレクトリの権限が広すぎます` が出る | `XDG_CACHE_HOME` 配下の `transpane` ディレクトリが `0700`、DB ファイルが `0600` である必要がある。`chmod 0700` を確認する（既存 DB の権限は自動変更されない） |
-| WSL2 から Windows 側 LM Studio に接続できない | WSL2 内の `127.0.0.1` は Windows 側へ届かない。Windows ホストの RFC1918 IP を `base_url` に設定する |
+| WSL2 から Windows 側 LM Studio に接続できない | WSL のネットワーク構成（NAT / mirrored 等）やサーバー側の待受設定・Windows ファイアウォールに依存する。`127.0.0.1` で届かない構成では、Windows ホストの RFC1918 IP を `base_url` に設定し、待受アドレスとファイアウォールを確認する |
 
 ### 必要な権限
 

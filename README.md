@@ -1,182 +1,132 @@
 # transpane
 
-既存の Codex CLI / Claude Code CLI をそのまま使いながら、選択したセッションの英語の
-進捗・最終回答・応答をローカルの PLaMo 翻訳サーバーで設定した言語（既定: 日本語 `ja`）へ
-翻訳表示する独立 TUI（＋診断 CLI）です。
+Codex CLI / Claude Code のセッションログを読み取り専用で監視し、英語の応答をローカルの PLaMo 翻訳サーバーで翻訳表示する独立 TUI（＋診断 CLI）です。既定の翻訳先は日本語（`ja`）で、PLaMo 3 Translate が対応する非英語 52 言語を指定できます。
 
-- Codex / Claude Code 本体の改造、PTY/ANSI の書き換え、入力翻訳、翻訳結果の書き戻しは行いません。
-- Codex の rollout JSONL と Claude Code の project transcript JSONL を **読み取り専用** で監視します。
-- 原文を先に表示し、翻訳が完了した段落だけを翻訳結果へ更新します。
-- 翻訳はローカル HTTP のみ。クラウド API への fallback はありません。
-- 翻訳は参考表示です。承認や破壊的操作の判断は各 CLI 側の原文を確認してください。
+## 特徴
 
-## 動作環境
+- **CLI 本体を変更しない**: Codex / Claude Code の改造、PTY/ANSI の書き換え、入力翻訳、翻訳結果の書き戻しは行いません。
+- **読み取り専用監視**: Codex の rollout JSONL と Claude Code の project transcript JSONL を読み取り専用で監視します。
+- **単一バイナリ**: Go 製の静的リンク実行ファイル（Linux amd64）です。実行時に Go / Python / uv は不要です。
+- **原文先行表示**: 原文を先に表示し、翻訳が完了した段落だけを翻訳結果へ更新します。
+- **ローカル HTTP のみ**: 翻訳先はローカルの OpenAI 互換 HTTP サーバーに限定します。クラウド API への fallback はありません。
+- **参考表示に徹する**: 承認や破壊的操作の判断は、必ず各 CLI 側の原文で行ってください。
 
-- WSL2 上の Linux amd64（Windows ネイティブ、Linux arm64 は未保証）
-- 単一の `transpane` 実行ファイル。Go / Python / uv のインストールは不要です
-- 既存の Codex CLI（動作確認: `codex-cli 0.169.0`）または Claude Code CLI
-  （動作確認: `2.1.285`）
-- OpenAI 互換 API を提供するローカルの PLaMo 3 Translate 2B（例: LM Studio）
+## 画面例
 
-## インストール
+以下は現行 Go 版（セッション選択画面の 2 行表示・検索・詳細表示、会話画面のヘッダー・余白・コード強調・上下バー）の合成データによる表示例です。
 
-```bash
-install -m 0755 ./transpane "$HOME/.local/bin/transpane"
-transpane --version
-transpane doctor
-transpane --source codex
+### 会話画面
+
+```text
+Codex / 01a1e80f… | PLaMo: 接続成功 | en→ja | 待ち: 0 | 最終更新: 14:22:10
+ 14:20:05  あなた
+   キャッシュキーの変更理由を確認して
+
+ 14:21:18  進捗報告
+   internal/cache のテストを実行してキャッシュキーの仕様を確認しています。
+
+ 14:22:10  最終回答
+   v2 キャッシュキーは target_lang を含むため、旧 v1 レコードとは分離されます。
+s: セッション  o: 原文/翻訳  r: 再試行  h: 履歴追加  End: 最新  q: 終了
 ```
 
-配布物は `transpane-linux-amd64.tar.gz` と `SHA256SUMS` です。既存の Python 版
-実行ファイルがある場合は上書きせず、`command -v transpane` で選択される実体を
-確認してください。ソースからは Go 1.27.4 でビルドできます。
+### セッション選択画面（`s`）
+
+```text
+セッションを選択
+Codex / 01a1e80f… | PLaMo: 接続成功 | en→ja | 待ち: 0 | 最終更新: 14:22:10
+
+> [Codex] Add retry handling to cache lookup
+  demo-app | 12分前 | 01a1e80f…
+  [CC] Investigate SQLite permission warning
+  demo-app | 2時間前 | 7579c4bd…
+  [CC] Update README quick start
+  docs-site | 昨日 | 188f4be6…
+↑↓:選択  Enter:決定  /:検索  d:詳細  Esc:閉じる  s:再検索
+```
+
+実際の端末ではヘッダー、インラインコード、上下バーに装飾が付きます。色表示を抑止する場合は `NO_COLOR=1` を設定してください。
+
+## Quick Start
+
+### 1. 対応環境
+
+- **実行環境**: WSL2 上の Linux amd64（Windows ネイティブ、Linux arm64、macOS は未検証・未保証）
+- **実行要件**: 単一の `transpane` 実行ファイルのみ（Go / Python / uv 不要）
+- **対象 CLI**: 既存の Codex CLI（動作確認: `codex-cli 0.169.0`）または Claude Code CLI（動作確認: `2.1.285`）
+- **ローカル翻訳サーバー**: OpenAI 互換 API（`GET /v1/models`、`POST /v1/chat/completions`）を提供するローカルの PLaMo 3 Translate 2B（例: LM Studio）。多言語指定と `form` 省略を使う場合は、更新済みの GGUF チャットテンプレート（2026-11-08 以降）を前提とします。
+- **ソースビルド時の開発要件**: `git` と Go 1.27.4（`mise` 推奨）
+
+### 2. ビルドとインストール
+
+現時点で GitHub Releases に公開リリースはありません。CI の `check` ワークフローは確認用 artifact（`transpane-linux-amd64.tar.gz`、`SHA256SUMS`）を生成しますが、公開配布物ではないため、現時点の導入手順はソースビルドです。
 
 ```bash
+git clone https://github.com/yuggr/transpane.git
+cd transpane
 mise install
+mise run build
+```
+
+`mise` を使わない場合は、Go 1.27.4 で直接ビルドできます。
+
+```bash
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/transpane ./cmd/transpane
 ```
 
-### Python 版からの移行とロールバック
-
-Go 版は既存の設定ファイル、Codex / Claude Code の transcript、SQLite キャッシュ DB を
-そのまま開きます（schema と `created_at` は維持します）。多言語 `target_lang` 対応に伴い
-キャッシュ key は v2（`translation_policy_version = 2`）へ分離したため、旧 v1 key とは
-意図的に一致しません。既存 DB の削除・再生成は不要ですが、初回参照時はミスして再翻訳され、
-旧 v1 レコード自体は削除せず残ります。
-
-問題があれば、Python 版を含む固定コミットの worktree で従来どおり起動できます。
-旧 DB の v1 レコードは上書きされないため、同じ DB ファイルのまま戻れます。
+インストール先ディレクトリを作成して配置し、`PATH` 上で Go 版が選ばれることを確認します。既存の Python 版実行ファイルがある場合は上書きせず、`command -v transpane` で選択される実体を確認してください。
 
 ```bash
-git worktree add /tmp/transpane-python f199bb6cce011c80d28f7cdfe91929d62d30c08f
-cd /tmp/transpane-python
-uv sync --locked
-transpane doctor
+mkdir -p "$HOME/.local/bin"
+install -m 0755 ./dist/transpane "$HOME/.local/bin/transpane"
+command -v transpane
+transpane --version
 ```
 
-旧 DB の削除・置換は移行手順に含めません。Go 版が使えない場合は
-`command -v transpane` を確認し、旧実行ファイルを明示的に選んでください。
+`command -v transpane` が見つからない場合は、`~/.local/bin` を `PATH` に追加してください。
 
-## 設定
+### 3. ローカル翻訳サーバーの準備とモデル ID の確認
 
-設定ファイル: `${XDG_CONFIG_HOME:-~/.config}/transpane/config.toml`
-
-```toml
-[translation]
-base_url = "http://127.0.0.1:1234/v1"
-model = "plamo-3-translate-2b"
-target_lang = "ja"  # 省略時は "ja"
-form = "polite"     # polite | plain（target_lang = "ja" のみ）
-```
-
-日本語以外へ翻訳する場合は `target_lang` を指定し、`form` は記述しません。既存の日本語向け
-設定から切り替える場合は `form` 行を削除してください。
-
-```toml
-[translation]
-base_url = "http://127.0.0.1:1234/v1"
-model = "plamo-3-translate-2b"
-target_lang = "ko"  # form は指定しない
-```
-
-- `model` は必須です。推測で別モデルを選ぶことはありません。
-- 実際のモデル ID はサーバーで確認してください。
+LM Studio などでローカルの PLaMo 3 Translate 2B サーバーを起動し、返されるモデル ID を確認します。`transpane` はモデルを自動推測しません。
 
 ```bash
 curl -s http://127.0.0.1:1234/v1/models
 ```
 
-- `target_lang` は省略時 `"ja"` です。`source_lang` は `en` 固定のため、
-  [PLaMo 3 Translate 公式の 53 言語表](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF#supported-languages)
-  から `en` を除いた 52 個の小文字言語コード（`ja`、`ko`、`zh-hans`、`zh-hant`、`de`、`fr` 等）を
-  受け入れます。`en`、`auto`、大文字表記（例: `JA`、`zh-CN`）、空文字、未対応コードは設定エラーです。
-- `form`（`polite` / `plain`）は `target_lang = "ja"` 専用です（`ja` 省略時は `polite`）。
-  `ja` 以外の `target_lang` と併用すると設定エラーになり、非日本語リクエストには `form=` を送りません。
-  多言語指定と `form` 省略を正しく扱うため、更新済みの GGUF チャットテンプレート（2026-11-08 以降）を
-  前提とします。
-- `base_url` は HTTP・IP リテラル・パス `/v1` のみ許可されます。
-  loopback（`127.0.0.0/8`, `::1`）または RFC1918（`10/8`, `172.16/12`, `192.168/16`）だけです。
-  ホスト名、userinfo、query、fragment、公開 IP は拒否されます。
-- 不明な設定項目はエラーになります（設定項目は上の 4 つだけです）。
-- 参照する環境変数は `CODEX_HOME`、`CLAUDE_CONFIG_DIR`、`XDG_CONFIG_HOME`、
-  `XDG_CACHE_HOME` だけです。
-  Codex の `auth.json`、Claude Code の設定ファイルや資格情報は読みません。
-- セッション取得元の解決規則:
-  - Codex: `CODEX_HOME`（空なら `~/.codex`）配下の `sessions/`
-  - Claude Code: `CLAUDE_CONFIG_DIR`（空なら `~/.claude`）配下の `projects/`
-- 翻訳設定は provider ごとに分けません。既存 TOML のまま両方を表示できます。
+### 4. 最小設定ファイルの作成
 
-### WSL2 から Windows 側の LM Studio へ接続する
+設定ファイルは `${XDG_CONFIG_HOME:-~/.config}/transpane/config.toml` に置きます。確認したモデル ID を `model` に指定してください。
 
-既定は WSL 内の `127.0.0.1:1234` です。Windows 側のサーバーへ接続する場合は、
-Windows ホストの RFC1918 アドレスを明示します。
-
-```toml
-base_url = "http://192.168.1.50:1234/v1"
+```bash
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/transpane"
+cat <<'EOF' > "${XDG_CONFIG_HOME:-$HOME/.config}/transpane/config.toml"
+[translation]
+base_url = "http://127.0.0.1:1234/v1"
+model = "plamo-3-translate-2b"
+target_lang = "ja"  # 省略時は "ja"
+form = "polite"     # polite | plain（target_lang = "ja" のみ）
+EOF
 ```
 
-その IP が自分の Windows ホストであることを利用者が確認してください。任意の LAN
-サービスを信頼する設定ではありません。HTTP プロキシ環境変数は無視され
-（Go の HTTP Transport で `Proxy: nil`）、redirect も追跡しません。
+### 5. 診断と起動
+
+まず `doctor` で設定、セッションログ root、キャッシュ権限、`/v1/models` の接続とモデル ID の一致を確認します（翻訳本文は送信しません）。
+
+```bash
+transpane doctor
+```
+
+問題なければ TUI を起動します。
+
+```bash
+transpane
+```
 
 ## 使い方
 
-```bash
-# 診断（本文は送信しない）
-transpane doctor
-transpane --source claude doctor
-transpane --source codex doctor
-
-# セッション一覧（本文は出さない。既定は Codex と Claude Code の両方）
-transpane sessions
-transpane --source claude sessions
-
-# ログ形式と件数の確認（本文は出さない）
-transpane inspect --session <thread-id>
-transpane --source claude inspect --session <session-id>
-
-# TUI（候補から選択）
-transpane
-transpane --cwd /path/to/project          # cwd 完全一致で候補を絞る
-transpane --source claude                 # Claude Code のみ
-transpane --session claude:<session-id>   # provider 付きの明示選択
-transpane --session codex:<thread-id>
-```
-
-`--source` は `all`（既定）、`codex`、`claude` の 3 値で、subcommand より前に指定します。
-`--cwd` と `--session` は排他です。`--cwd` は Linux 側の絶対正規化パスで完全一致します。
-セッション ID は provider をまたぐと重複し得るため、その場合は `codex:<id>` /
-`claude:<id>` の接頭辞で指定します。raw ID が一意に解決できる場合だけ省略できます。
-`--source` と接頭辞が矛盾する場合、未知 ID・重複 ID は終了 2 です。
-
-`doctor` は設定、各 provider の root、キャッシュ、`GET /v1/models` とモデル ID を
-確認します。Claude Code の root が読める場合は、直下 transcript のうち ID を確認できた
-件数と、先頭 1 MiB 以内で ID を確認できず候補外にした件数も表示します。
-翻訳本文は送信しません。終了コードは成功 0、失敗 1、引数・設定不正 2 です。
-`all` では少なくとも一方の root が読めれば成功し、他方は警告になります。
-明示した provider の root が読めない場合は失敗です。Claude Code 未導入の環境でも
-Codex だけを従来どおり利用できます。
-
-### Claude Code のセッション選択例
-
-```bash
-# Claude Code のメインセッションだけを一覧
-transpane --source claude sessions
-
-# 同じ cwd で Claude Code と transpane を並べる
-cd /path/to/project
-claude
-# 別ペイン（cwd で絞る場合）
-transpane --source claude --cwd /path/to/project
-# または ID を明示する場合
-transpane --source claude --session claude:<session-id>
-```
-
-Claude Code の transcript は
-`~/.claude/projects/<project>/<session-id>.jsonl`（`CLAUDE_CONFIG_DIR` 指定時は
-その配下）です。`subagents/`、`tool-results/`、`sessions-index.json` は読みません。
-
 ### 2 ペインでの利用例
+
+左ペインで Codex CLI または Claude Code を通常どおり動かし、右ペインで `transpane` を並べて使います。
 
 ```bash
 # 左ペイン
@@ -184,207 +134,125 @@ cd /path/to/project
 codex          # または claude
 
 # 右ペイン
-cd /path/to/transpane
 transpane --cwd /path/to/project
+# Claude Code のみに絞る場合
 transpane --source claude --cwd /path/to/project
 ```
 
-各 CLI の起動・入力・承認・終了操作は変わりません。ビューアを終了・再起動しても
-CLI の実行は継続します。ビューアと CLI の間にプロセス親子関係や制御通信はありません。
+各 CLI の起動・入力・承認・終了操作は変わりません。`transpane` を終了・再起動しても CLI の実行は継続します。ビューアと CLI の間にプロセス親子関係や制御通信はありません。
 
-## キー操作
+### CLI コマンドと選択オプション
+
+```bash
+# 診断（翻訳本文は送信しない）
+transpane doctor
+transpane --source codex doctor
+transpane --source claude doctor
+
+# セッション一覧（本文は出さない。既定は Codex と Claude Code の両方）
+transpane sessions
+transpane --source claude sessions
+
+# ログ形式とイベント件数の確認（本文は出さない）
+transpane inspect --session <thread-id>
+transpane --source claude inspect --session <session-id>
+
+# TUI 起動
+transpane                                 # 候補から選択
+transpane --cwd /path/to/project          # cwd 完全一致で候補を絞る
+transpane --source claude                 # Claude Code のみ
+transpane --session codex:<thread-id>     # provider 付きの明示選択
+transpane --session claude:<session-id>
+```
+
+- `--source` は `all`（既定）、`codex`、`claude` の 3 値です。`doctor` / `sessions` / `inspect` より前に指定します。
+- `--cwd` と `--session` は排他です。`--cwd` は Linux 側の絶対正規化パスで完全一致します。
+- セッション ID は provider をまたぐと重複し得るため、`codex:<id>` / `claude:<id>` の接頭辞で指定できます。raw ID が一意に解決できる場合だけ接頭辞を省略できます。`--source` と接頭辞の矛盾、未知 ID、重複 ID は終了コード 2 です。
+- `doctor` の終了コードは成功 0、失敗 1、引数・設定不正 2 です。`--source all` では少なくとも一方の root が読めれば成功し、他方は警告になります。明示した provider の root が読めない場合は失敗です。Claude Code 未導入の環境でも Codex だけを利用できます。
+
+### キー操作
+
+#### 会話画面
 
 | キー | 動作 |
 |---|---|
-| `s` | セッション選択モーダル（取得元 / ID / cwd / 最終更新 / 形式） |
-| `o` | 全体の原文 / 翻訳表示を切替（翻訳処理は継続） |
-| `r` | 失敗した翻訳の再試行、接続再確認 |
+| `s` | セッション選択画面を開く |
+| `o` | 原文表示 / 翻訳表示を切り替える（翻訳処理は継続） |
+| `r` | 失敗した翻訳の再試行、停止中のサーバー接続を再確認 |
 | `h` | 直前の履歴 50 件を追加表示（表示分だけ翻訳） |
+| `↑` / `↓`、`PgUp` / `PgDn`、マウスホイール | 会話をスクロール（過去を読んでいる間は新着で位置を動かさない） |
 | `End` | 最新へ移動し、オートスクロールを再開 |
-| `q` | ビューアだけ終了 |
+| `q` / `Ctrl+C` | ビューアだけ終了 |
 
-上へスクロールして過去を読んでいる間は、新着で読書位置を動かしません。
-画面上部の status に取得元（`Codex` / `Claude Code`）と短縮 ID を表示します。
-選択モーダルでは provider、ID、cwd、最終更新、形式を確認できます。
+#### セッション選択画面
+
+| キー | 動作 |
+|---|---|
+| `↑` / `↓`、`k` / `j` | 候補の選択移動（詳細画面ではスクロール） |
+| `Enter` | 選択中のセッションを表示 |
+| `/` | インクリメンタル検索の開始 / 終了（タイトル・取得元・プロジェクト・cwd・ID・形式を対象） |
+| `Backspace` / `Ctrl+U` | 検索クエリを 1 文字削除 / 全消去（検索中のみ） |
+| `d` | 選択中セッションの詳細画面（タイトル・取得元・ID・cwd・ログパス・形式・最終更新）を切替 |
+| `s` | セッション一覧を再検索 |
+| `Esc` | セッション選択画面を閉じる |
+| `q`（検索中以外）/ `Ctrl+C` | ビューアだけ終了 |
+
 入力欄、承認ボタン、コマンド実行、外部リンク起動は実装していません。
 
-## 表示と翻訳の状態
+### 表示と翻訳の状態
 
-- 原文を先に表示し、翻訳完了後に同じメッセージを更新します。
-- 本文・ヘッダー・status・footer は端末の表示幅で折り返します。英文は可能な限り
-  単語境界、日本語・CJK・絵文字・結合文字は表示セル幅と書記素クラスタを考慮し、URL や長い
-  識別子は必要に応じて強制折り返しします。折り返しは表示専用で、原文・翻訳・
-  キャッシュ・HTTP 本文は変更しません。UI ラベル・診断文言は日本語のままです。
-  アラビア語などの RTL（右横書き）テキストの視覚的な語順・方向制御は利用端末に依存し、
-  実 RTL 端末での表示は未検証です。
-- 表示状態: 待機 / 翻訳中 / 翻訳成功（表示なし）/ 部分翻訳 / 翻訳失敗。
-- `翻訳失敗` は原文を維持し、観測された理由を表示します。API 応答の
-  形式不正・応答サイズ超過・応答文字コード不正・空応答・応答未完了と、翻訳結果の
-  マーカー欠落・マーカー重複・未知のマーカー・マーカー順序不一致・改行混入・
-  制御文字混入・構造変化を区別します。
-- 自動再試行はしません。`r` で失敗部分だけを再送します。
-- サーバーが利用不能（接続失敗・timeout・5xx）の場合は未送信分を保持して停止し、
-  `r` で再接続後に再開します。セッションを切り替えても pause は解除されません。
-  明示的な `r` による GET 成功後のみ再開します。
-- `h` は poll / 読取中でも要求を保持し、現在の読取完了後に履歴を追加します。
-  停止中・再構築中の要求は受け付けません。
-- 履歴取得中の denied / halted では表示を保持して監視を停止し、`r` / `h` では
-  自動復帰しません。`s` で明示的にセッションを選び直した場合だけ復旧します。
-- 日本語・CJK を含む文、ASCII 英字を含まない文、コード、秘密情報と判定した行は送信しません。
-  このスキップ判定は保守的な文字種フィルタであり、翻訳先言語の自動検出ではありません
-  （ラテン文字圏の言語は文字種だけでは英語と安定して区別できないため、既存規則を維持します）。
+- 初期表示は末尾 50 件、`h` で 50 件ずつ過去を追加します。
+- 表示状態は `待機` / `翻訳中` / `翻訳成功`（ラベル非表示） / `部分翻訳` / `翻訳失敗` です。
+- `翻訳失敗` は原文を維持し、API 応答の異常（形式不正・応答サイズ超過・文字コード不正・空応答・応答未完了）と翻訳結果の検証違反（マーカー欠落・重複・未知・順序不一致・改行混入・制御文字混入・構造変化）を区別して表示します。
+- 自動再試行はしません。`r` で失敗部分だけを再送します。サーバー利用不能（接続失敗・timeout・5xx）時は未送信分を保持して停止し、`r` による再接続成功後に再開します。
+- 監視停止（セッション ID 不一致、許可外パス、再構築失敗）後は `r` / `h` で自動復帰しません。`s` でセッションを選び直した場合だけ復旧します。
+- テキストは端末幅で折り返します（表示専用で原文・翻訳・キャッシュは変更しません）。アラビア語などの RTL テキストの視覚的な語順は端末依存で、実 RTL 端末での表示は未検証です。
 
-### Markdown の保護範囲
+## 設定とトラブルシューティング
 
-翻訳するのは、次に該当する **1 行の通常文** だけです。
+### 設定項目
 
-- トップレベルの段落
-- 単純なリスト項目（入れ子なし）
-- 単純な引用（1 段）
-- ATX 見出し
+設定ファイルは `${XDG_CONFIG_HOME:-~/.config}/transpane/config.toml` です。許可される項目は `[translation]` 配下の 4 つだけで、不明な項目は設定エラーになります。翻訳設定は Codex と Claude Code で共通です。
 
-次のブロックは原文のまま保持します。
+- `base_url`: 既定 `"http://127.0.0.1:1234/v1"`。ローカル HTTP の IP リテラルとパス `/v1` のみ許可。
+- `model`: 必須。`/v1/models` が返すモデル ID をそのまま指定。
+- `target_lang`: 省略時 `"ja"`。`source_lang` は `en` 固定のため、[PLaMo 3 Translate 公式の 53 言語表](https://huggingface.co/pfnet/plamo-3-translate-2b-GGUF#supported-languages) から `en` を除いた 52 個の小文字言語コード（`ja`, `ko`, `zh-hans`, `zh-hant`, `de`, `fr` 等）を受け入れます。`en`、`auto`、大文字表記（例: `JA`, `zh-CN`）、空文字、未対応コードは設定エラーです。
+- `form`: `polite` または `plain`。`target_lang = "ja"` 専用です（`ja` 省略時は `polite`）。日本語以外の `target_lang` と併用すると設定エラーになります。
 
-- コードフェンス、インデントコード、HTML ブロック、表、画像
-- 入れ子リスト、複数行にまたがる段落・リスト項目・引用
-- 数式、構造化データ、独立したコマンド行（`$ ...`）
+日本語以外へ翻訳する設定例（`form` 行は書きません）:
 
-インラインコード、Markdown リンク（ラベル含む）、URL、パス、ファイル名、
-CLI オプション、環境変数、snake_case / camelCase の識別子、関数呼び出し、
-バージョン表記は ASCII マーカーに置き換えてモデルへ送りません。
-`src/.github/workflows/check.yml` のようにドットで始まる構成要素を含むパスも
-パス全体を保護します。復元時に
-マーカーの欠落・重複・順序変更・未知マーカーを検査し、1 つでも不一致なら
-その段落は原文のまま表示します。
-
-長い文は 1000 Unicode code point 以下へ文境界・空白境界で分割します。
-マーカーを分断する分割や、安全に分割できない長文は原文保持とします。
-
-## 翻訳サーバー
-
-`POST /v1/chat/completions`（`stream: false`）だけを使用します。
-
-`target_lang = "ja"` の場合（`form` を含む）:
-
-```json
-{
-  "model": "plamo-3-translate-2b",
-  "messages": [
-    {"role": "system", "content": "[plamo-translate]\nsource_lang=en\ntarget_lang=ja\nform=polite"},
-    {"role": "user", "content": "The storage layer requires atomic writes."}
-  ],
-  "stream": false
-}
+```toml
+[translation]
+base_url = "http://127.0.0.1:1234/v1"
+model = "plamo-3-translate-2b"
+target_lang = "ko"
 ```
 
-日本語以外（例: `target_lang = "ko"`）の場合（`form` を送らない）:
+### 環境変数
 
-```json
-{
-  "model": "plamo-3-translate-2b",
-  "messages": [
-    {"role": "system", "content": "[plamo-translate]\nsource_lang=en\ntarget_lang=ko"},
-    {"role": "user", "content": "The storage layer requires atomic writes."}
-  ],
-  "stream": false
-}
+- 設定・パス解決で参照する環境変数は `CODEX_HOME`（既定 `~/.codex`）、`CLAUDE_CONFIG_DIR`（既定 `~/.claude`）、`XDG_CONFIG_HOME`（既定 `~/.config`）、`XDG_CACHE_HOME`（既定 `~/.cache`）の 4 つだけです。
+- TUI の色表示抑止のため `NO_COLOR` を参照します。
+- HTTP プロキシ環境変数（`HTTP_PROXY` 等）は無視します。
+- Codex の `auth.json`、Claude Code の設定ファイルや資格情報は読みません。
+
+### WSL2 から Windows 側の翻訳サーバーへ接続する
+
+WSL2 から Windows 側の LM Studio 等への接続可否は、WSL のネットワーク構成（NAT / mirrored など）、翻訳サーバー側の待受アドレス設定、Windows ファイアウォール設定に依存します。
+
+- WSL 内の `http://127.0.0.1:1234/v1` で接続できない構成では、Windows ホストの RFC1918 IP を `base_url` に明示します。
+
+```toml
+base_url = "http://192.168.1.50:1234/v1"
 ```
 
-- 2xx かつ `choices[0].message.content` が非空文字列であることを検証します。
-- `finish_reason` は `stop` のみ受け入れます。
-- 会話履歴、tool 結果、system/developer プロンプト、reasoning は送信しません。
-- 同時 HTTP 要求は 1、保留キューは最大 32 件です。入りきらない分は保持し、
-  空きができ次第処理します。
-- 同一内容のセグメントはメモリとキャッシュで共有し、HTTP 呼び出しを重複させません。
+- 指定した IP が自分の Windows ホストであることを利用者が確認してください。任意の LAN サービスを信頼する設定ではありません。
+- 接続前に Windows 側の翻訳サーバーがそのインターフェースで待ち受けていることと、Windows ファイアウォールが接続を許可していることを確認してください。
 
-## キャッシュ
+### 言語ポリシー（任意）
 
-- 場所: `${XDG_CACHE_HOME:-~/.cache}/transpane/translations.sqlite3`
-- ディレクトリ 0700、DB 0600。既存の権限が広い場合は自動変更せず、診断して利用停止します。
-- 保存するのは翻訳成功結果だけです。元の transcript や入力文字列そのものは保存しません。
-- cache key は v2 形式（`translation_policy_version = 2`）で、8 項目
-  （`cache_schema_version`, `translation_policy_version`, `base_url`, `model_id`,
-  `source_lang`, `target_lang`, 有効 `form`（非 `ja` は空文字）, `protected_source_segment`）を
-  長さプレフィックス付きで連結した SHA-256 です。
-  モデル・翻訳先言語・文体・ポリシー・サーバーが変われば別キーになります。
-- 破損・ロック・書込不可の場合は診断を出し、既存 DB を削除せずにメモリ処理へ切り替えます。
-  実行中に発生したキャッシュ障害も worker から状態 snapshot として Monitor/TUI へ反映します。
-- モデルを同じ ID のまま差し替えた場合は自動検知しません。必要ならキャッシュを退避してください。
-- 旧 v1（Python 互換）key とは意図的に分離されています。既存の SQLite DB ファイルは削除せず
-  そのまま開けますが、v2 key の初回参照時はミスして再翻訳されます。`created_at` は UTC RFC3339 です。
+各 CLI の応答を英語にして `transpane` で翻訳表示したい場合、各 CLI の指示ファイルへ手動で設定する例です。`transpane` は設定ファイルを自動編集しません。
 
-```bash
-# 退避（削除しない）
-mv ~/.cache/transpane/translations.sqlite3 \
-   ~/.cache/transpane/translations.sqlite3.bak-$(date +%Y%m%d)
-```
-
-次回起動時に新しい DB が作成され、再翻訳されます。
-
-## セッションログ
-
-### Codex
-
-- 対象: `<CODEX_HOME>/sessions/**/rollout-*.jsonl`（既定 `~/.codex`）。
-- セッション ID はファイル名ではなく `session_meta.payload.id` から取得します。
-- `archived_sessions`、圧縮ファイル、root 外への symlink は対象外です。
-- 親が存在する子セッションは一覧から除外します。親が見つからない子セッションは
-  「子セッション(親不明)」と表示します。
-- 対応する履歴形式は `legacy` と `paginated` です。未知の `history_mode` は
-  「未対応」と表示し、本文を送信しません。
-- 対象イベントは `event_msg` の許可リストだけです。`response_item`、reasoning、
-  tool、system/developer、compaction、subagent 内部通信は対象外です。
-
-### Claude Code
-
-- 対象: `<CLAUDE_CONFIG_DIR>/projects/<project>/<session-id>.jsonl`
-  （既定 `~/.claude/projects/`）。project 直下の UUID 名 `.jsonl` だけを読みます。
-- `subagents/`、`tool-results/`、`memory/`、`sessions-index.json`、`history.jsonl`、
-  設定ファイル、添付ファイル、再帰的な探索は対象外です。
-- セッション ID はファイル stem と `sessionId` の一致から確認します。`cwd` は最初の
-  適格レコードの絶対パス、`version` はその文字列を使います。
-- 表示するのは次だけです。
-  - `type=user` の文字列、または content 配列内の `text` ブロック
-  - `type=assistant` の content 配列内の `text` ブロック
-- 次の行は表示も翻訳もしません。
-  - `thinking`、`redacted_thinking`、`tool_use`、`tool_result`
-  - `isSidechain`、`isMeta`、`isCompactSummary`、`isVisibleInTranscriptOnly`、
-    `isApiErrorMessage` が true のレコード
-  - `toolUseResult` を持つ入力
-  - `<system-reminder>`、`<command-*>`、`<local-command-*>`、
-    `<task-notification>`、`<persisted-output>`、`<bash-stdout>` などの内部 wrapper
-  - `message.model` が `<synthetic>` の応答
-- 内部 wrapper の判定はタグ名の明示リストです。通常のユーザー入力やモデル応答に
-  同じタグ文字列が含まれる場合も、保守的に非表示になります。
-- 同じ `message.id` を複数行が共有していても、`uuid` が異なれば別メッセージです。
-  同じ `uuid` は重複表示せず、内容が更新された場合だけ同じ位置を更新します。
-- `sessionId` が選択 ID と異なる user/assistant レコードを検出すると、監視と新規翻訳を
-  停止します。自動で別セッションへ切り替えません。fork 元履歴、rewind 後の分岐、
-  compaction 後の有効 context の再構成は行いません。
-- Claude Code の進捗報告と最終回答は区別せず、すべて「応答」として表示します。
-  `stop_reason` や `message.id` から種別を推測しません。
-
-### 共通
-
-- 追記は 250ms 間隔で増分読み取りします。未終端行・途中の UTF-8 は完成まで待ちます。
-  8 MiB を超える行は読み飛ばして診断し、後続の有効行は処理します。
-- ファイル消失時は表示を保持して「ログ取得停止」を示します。inode 変更・縮小・置換を
-  検出すると索引を再構築します。セッション ID が変わっても自動では切り替えません。
-- 履歴読戻し時に索引とログの message ID / revision が一致しなければ、本文を表示・送信
-  せずに既存の再構築経路へ切り替えます。再構築後も一致しない場合は監視を停止します。
-- 初期表示は末尾 50 件、`h` で 50 件ずつ過去を追加します。切替・再構築時は旧世代の
-  未送信翻訳を取り消し、前のセッションの翻訳結果を新しい画面へ適用しません。
-- 監視停止（セッション ID 不一致、許可外パス、再構築失敗）後は `r` / `h` による翻訳
-  再開を行いません。`s` でセッションを再選択するまで新規翻訳を予約しません。
-- Claude Code の transcript は公式に内部形式とされ、リリースで変更され得ます。
-  本アプリは実測した許可形式だけを読み、未知形式は無視または「対象イベント未検出」と
-  診断します。推測による抽出は行いません。
-
-## 言語ポリシー（任意）
-
-各 CLI のグローバル指示へ手動で設定する場合の例です。本アプリは自動編集しません。
-
-### Codex
+Codex の例:
 
 ```markdown
 ## Language Policy
@@ -397,9 +265,7 @@ mv ~/.cache/transpane/translations.sqlite3 \
 - Preserve the language required by project instructions and artifacts.
 ```
 
-### Claude Code
-
-`~/.claude/CLAUDE.md` などへ手動で記載する例です。
+Claude Code（`~/.claude/CLAUDE.md` 等）の例:
 
 ```markdown
 ## Language policy
@@ -411,107 +277,105 @@ mv ~/.cache/transpane/translations.sqlite3 \
 - Do not alter commands, paths, identifiers, or structured protocol fields for translation.
 ```
 
-日本語入力は context に残り、既存の日本語仕様書等も変更しません。内部推論の言語を
-保証する設定ではありません。リポジトリ固有の言語指定と衝突する場合は適用ルールを
-確認してください。
+### トラブルシューティング
 
-## セキュリティと制約
+| 症状 | 確認事項 |
+|---|---|
+| `doctor` でモデルが見つからない | `curl -s http://127.0.0.1:1234/v1/models` の ID を `model` に設定する |
+| 接続失敗になる | 翻訳サーバーの起動状態、待受アドレス、Windows ファイアウォール、WSL ネットワーク構成を確認する。必要なら Windows ホストの RFC1918 IP を設定する |
+| Codex のセッションが出ない | `CODEX_HOME`、`sessions/**/rollout-*.jsonl`、`session_meta` を確認する |
+| Claude Code のセッションが出ない | `CLAUDE_CONFIG_DIR` / `~/.claude/projects` 配下の `<project>/<uuid>.jsonl` を確認し、`transpane --source claude doctor` で root を確認する |
+| `対象イベント未検出` / `未対応の履歴形式` | CLI 更新による形式変化や、内部 wrapper・synthetic 応答のみのセッションの可能性がある。`transpane inspect --session <id>` で件数を確認する（本文は送信しない） |
+| Claude Code で応答が出ない | `thinking` / `tool_use` / `tool_result` / `subagents/` / 内部 wrapper は対象外。通常の assistant `text` だけが表示される |
+| `部分翻訳` のままになる | 保護マーカーの復元失敗、1000 文字超の分割不可、または一部セグメントの失敗。`r` で失敗分を再試行する |
+| キャッシュの警告が出る | `${XDG_CACHE_HOME:-~/.cache}/transpane`（`0700`）と DB（`0600`）の権限を確認する。既存 DB は自動変更・削除されない |
 
-- `CODEX_HOME` / `CLAUDE_CONFIG_DIR` 配下のセッションファイルは読み取り専用です。
-  作成・書換え・削除・移動・chmod は行いません（既存テストで内容と mtime の不変を
-  確認しています）。
-- 翻訳サーバーへ送るのは許可イベントの assistant 公開テキストだけです。ユーザー入力、
-  tool、reasoning、system/developer、子エージェント通信、内部 wrapper、tool 結果は
-  送りません。
-- PEM 秘密鍵、Bearer token、代表的な API キー形式、認証情報付き URL を含む行は
-  送信しません。Unicode 空白を含む Bearer 形式、Unicode 単語境界を含むパス・識別子も
-  Python 版と同じ保護対象として扱います。検出の完全性は保証できません。実ログには資格情報が含まれ得るため、
-  transcript を診断・issue・fixture・PR へ添付しないでください。翻訳本文の HTTP 確認が
-  必要な場合も合成した無害な英文を使ってください。ローカルサーバー側の要求ログ保持は
-  利用者が確認してください。
-- 診断出力に原文・訳文・HTTP body・トークン・認証情報は出しません。
-- 端末の ANSI/OSC 制御コードは表示時に除去します（原文は変更しません）。
-- 表示専用です。Claude Code の承認、危険なコマンドの判断、実行可否は標準 CLI の
-  原文を確認してください。翻訳の成功は各 CLI の実行成功を意味しません。
+## 安全性と制約
 
-## 非対応範囲
+### ローカル HTTP の境界
 
-- Codex / Claude Code 本体の改造、PTY/ANSI の書換え、独自チャットクライアント
-- 各 CLI への入力翻訳、翻訳結果の書き戻し、hooks の自動登録
-- Claude Code の Agent SDK / `claude -p` ラッパー / Claude API 呼出
-- サブエージェント通信・非公開 thinking・tool I/O・添付画像の翻訳
-- Claude Code の plan ファイル、スラッシュコマンド内部処理、agent teams の内部通信
-- rewinding / fork 元履歴 / compaction 後の有効 context の再構成
-- プロジェクトファイルの自動翻訳
-- 翻訳サーバーの起動・管理、課金 API、Web UI
-- 複数セッションの同時監視・同時翻訳（切り替えは可能）
-- Windows ネイティブでの動作、Linux arm64、WSL から Windows 側 Claude Code 履歴の暗黙探索
-- 入力翻訳、PTY ラッパー、Codex/Claude 本体の起動・承認・kill
+- `base_url` は HTTP・IP リテラル・パス `/v1` のみ許可します。
+- 許可 IP は loopback（`127.0.0.0/8`, `::1`）と RFC1918（`10/8`, `172.16/12`, `192.168/16`）だけです。ホスト名、userinfo、query、fragment、公開 IP、HTTP redirect は拒否し、プロキシ環境変数も無視します。
+- 送信するのは `POST /v1/chat/completions`（`stream: false`）のみで、同時要求は 1、保留キューは最大 32 件です。
 
-## 動作確認済み環境
+### 読み取り専用と資格情報の保護
 
-- Codex CLI: `codex-cli 0.169.0`
-- Codex 実ログ: 16 ファイルを読み取り専用で確認。すべて `history_mode = "paginated"`、
-  対象イベントは `event_msg / item_completed`（UserMessage / AgentMessage / Plan 形式）。
-  `legacy` と `Plan` は合成 fixture で検証（実ログでは未観測）。
-- Claude Code CLI: `2.1.285`（`claude --version`）
-- Claude Code 実ログ: `~/.claude/projects` 配下の 146 個の直下 transcript を
-  読み取り専用・本文非出力で構造確認。transcript の `version` は
-  `2.1.205`〜`2.1.259` を観測しました。確認した形は次のとおりです。
-  - `type` は `user` / `assistant` のほか `attachment`、`system`、`summary` 等
-  - `sessionId` は全件ファイル stem と一致、`uuid` は重複レコードあり
-  - user は文字列または content 配列、assistant は content 配列
-  - ブロックは `text` / `thinking` / `tool_use` / `tool_result`
-  - `isSidechain` / `isMeta` / `isCompactSummary` / `isVisibleInTranscriptOnly` /
-    `isApiErrorMessage` は bool
-  - `message.model` に `<synthetic>` を観測
-- 上記の実ログ本文はコピーせず、公開テキスト・tool 出力・内部注入の除外は
-  合成 fixture と mock で検証しています。Claude Code の実画面・実翻訳・実切替は
-  このリポジトリの自動テストでは未確認です（利用者側の手動試験が必要）。
-- transcript 形式は公式に内部形式であり、上記以外の版・形の互換性は保証しません。
-- 翻訳: LM Studio 上の `plamo-3-translate-2b`（`/v1/models` で ID 確認）。
-  実モデルでの確認済み言語は `en -> ja` です。非日本語（`ko`、`zh-hans`、`zh-hant`、
-  `de`、`fr`、`ar` 等）の実モデル翻訳品質および実 RTL 端末表示はこのリポジトリの自動テストでは
-  未確認であり、全 53 言語で同等の品質を保証するものではありません
-  （多言語のプロンプト生成・キャッシュ分離・表示折り返しは mock / 回帰テストで検証しています）。
-- 遅延（Python 版の参考値。合成ログ・同一マシン・ウォーム状態、5 回）:
-  - 原文表示: 中央値 100ms、最大 281ms
-  - 翻訳完了: 中央値 507ms、最大 685ms
-  - 参考: モデル初回ロード時は 1 リクエスト約 11.6 秒
-- Go 版の実測性能は未測定です。翻訳の支配要因は外部モデル生成時間であり、
-  本移行は速度改善を目的としていません。
+- `CODEX_HOME/sessions/` と `CLAUDE_CONFIG_DIR/projects/` 配下は読み取り専用です。作成・書換え・削除・移動・chmod は行わず、symlink と許可 root 外パスは拒否します。
+- 翻訳サーバーへ送るのは許可イベントの assistant 公開テキスト（および Codex の `Plan`）だけです。ユーザー入力、`thinking`、tool 入出力、system/developer プロンプト、subagent 内部通信、内部 wrapper は送信しません。
+- PEM 秘密鍵、Bearer token、代表的な API キー形式、認証情報付き URL を含む行は送信しません。ただし **検出の完全性は保証できません**。実 transcript には資格情報が含まれ得るため、issue・fixture・PR へ添付しないでください。疎通確認で本文を送る場合も合成した無害な英文を使い、ローカルサーバー側の要求ログ保持は利用者が確認してください。
+- 診断出力（`doctor` / `sessions` / `inspect`）に原文・訳文・HTTP body・トークンは出力しません。端末の ANSI/OSC 制御コードは表示時に除去します。
+- 表示専用ツールです。承認や危険なコマンドの実行可否は、必ず各 CLI 側の原文で判断してください。
 
-## 開発
+### 翻訳対象と Markdown 保護
 
-Go 版の開発・検証は `mise` で固定した toolchain を使います。
+- 翻訳するのは、トップレベル段落・単純リスト項目（入れ子なし）・1 段引用・ATX 見出しの **1 行の通常文** だけです。
+- コードフェンス、インデントコード、HTML ブロック、表、画像、入れ子リスト、複数行ブロック、数式、構造化データ、独立したコマンド行（`$ ...`）は原文のまま保持します。
+- インラインコード、Markdown リンク、URL、パス、ファイル名、CLI オプション、環境変数、識別子、関数呼び出し、バージョン表記は ASCII マーカーで保護し、復元時に欠落・重複・順序変更・未知マーカーが 1 つでもあればその段落は原文のまま表示します。
+- 日本語・CJK を含む文や ASCII 英字を含まない文は送信しません（保守的な文字種フィルタであり、翻訳先言語の自動検出ではありません）。
+- 長文は 1000 Unicode code point 以下へ分割します。安全に分割できない場合は原文を保持します。
+
+### キャッシュ
+
+- 場所: `${XDG_CACHE_HOME:-~/.cache}/transpane/translations.sqlite3`（ディレクトリ `0700`、DB `0600`）。権限が広い場合は自動変更せず診断して利用停止します。
+- 保存するのは翻訳成功結果だけです。元の transcript や入力本文そのものは保存しません。
+- キャッシュキーは v2 形式（`translation_policy_version = 2`、モデル・`target_lang`・有効 `form`・`base_url` 等を含む長さプレフィックス付き SHA-256）です。モデルを同じ ID のまま差し替えた場合は自動検知しないため、必要なら退避してください。
+- 破損・ロック・書込不可時は既存 DB を削除せずメモリ処理へ切り替えます。
+
+```bash
+# 退避例（削除しない）
+mv ~/.cache/transpane/translations.sqlite3 \
+   ~/.cache/transpane/translations.sqlite3.bak-$(date +%Y%m%d)
+```
+
+### 非対応範囲
+
+- Codex / Claude Code 本体の改造、PTY ラッパー、入力翻訳、翻訳結果の書き戻し、hooks の自動登録
+- CLI の起動・承認・kill、Agent SDK / `claude -p` ラッパー / クラウド API 呼出
+- `thinking`・tool I/O・subagent 通信・添付画像・Claude Code plan ファイル・プロジェクトファイルの自動翻訳
+- rewind / fork 元履歴 / compaction 後の有効 context 再構成
+- 翻訳サーバーの起動・管理、Web UI、複数セッションの同時監視（切替は可能）
+- Windows ネイティブ動作、Linux arm64、macOS、WSL から Windows 側 Claude Code 履歴の暗黙探索
+
+### 確認済み環境と未確認事項
+
+- **実ログ形式の確認（Python 版で確認した構造）**: Codex CLI `0.169.0`（実ログ 16 ファイル、`paginated` を確認。`legacy` と `Plan` は合成 fixture で検証）、Claude Code CLI `2.1.285`（実ログ 146 ファイル、transcript `version` `2.1.205`〜`2.1.259` の構造を確認）。transcript は内部形式のため、上記以外の版・形の互換性は保証しません。
+- **翻訳確認**: LM Studio 上の `plamo-3-translate-2b` で `en -> ja` を確認しています。非日本語 `target_lang` の実モデル翻訳品質、実 RTL 端末表示、実機の Claude Code 実画面・実切替は自動テストでは未確認です（多言語プロンプト生成・キャッシュ分離・折り返しは mock と回帰テストで検証）。
+- **性能**: Python 版の参考値（合成ログ・同一マシン・ウォーム状態・5 回）は、原文表示 中央値 100ms（最大 281ms）、翻訳完了 中央値 507ms（最大 685ms）、モデル初回ロード時 約 11.6 秒です。**Go 版の実測性能は未測定です。** 翻訳の支配要因は外部モデル生成時間であり、Go 移行は速度改善を目的としていません。
+
+## 開発と移行
+
+### 最小限の開発コマンド
+
+Go 版の開発・検証は `mise` で固定したツールチェーンを使います。
 
 ```bash
 mise install
-mise run check        # go vet + go test + golangci-lint
+mise run check        # go vet + go test + 必須 golangci-lint
 mise run build        # CGO_ENABLED=0 Linux amd64
 ```
 
-環境構築、合成データを使った動作確認、テスト・CI・互換性 fixture の詳細は
-[開発者ガイド](https://github.com/yuggr/transpane/blob/main/docs/development.md) を参照してください。開発関連文書の役割分担は
-以下のとおりです。
+### Python 版からの移行とロールバック
 
-- [開発者ガイド](https://github.com/yuggr/transpane/blob/main/docs/development.md): 環境構築、ビルド、合成検証、変更手順、mise タスク・CI、残存 Python 実装との位置付け
-- [現行実装の技術概要](https://github.com/yuggr/transpane/blob/main/docs/architecture.md): パッケージ構成、依存方向、transcript 読取、Monitor 状態所有、翻訳フロー、安全境界、TUI の責務
-- [保守性 Quality Gate](https://github.com/yuggr/transpane/blob/main/docs/quality-gate.md): 品質基準、必須・警告・診断、depguard、例外運用、マージ制御の正本
-- [AGENTS.md](https://github.com/yuggr/transpane/blob/main/AGENTS.md): 開発エージェントの行動規範とレビュー境界
-- [Go 移植設計書](https://github.com/yuggr/transpane/blob/main/docs/superpowers/specs/transpane-go-migration-design-v1.0.md): 承認済みの設計判断と互換性方針
+Go 版は既存の設定ファイル、transcript、SQLite キャッシュ DB をそのまま開けます（SQLite スキーマは維持）。多言語 `target_lang` 対応に伴いキャッシュキーを v2 へ分離したため、旧 v1 レコードとは一致せず初回は再翻訳されますが、旧 v1 レコード自体は削除せず残ります。**既存キャッシュ DB は削除しないでください。**
 
-## トラブルシューティング
+問題が発生した場合は、Python 版を含む固定コミットを別 worktree にチェックアウトし、`uv run transpane` で旧実装を明示的に起動できます（裸の `transpane` を実行すると `PATH` 上の Go 版が起動し得るため、`uv run` 経由で実行してください）。Go 版で `config.toml` に `target_lang` を追記している場合、旧 Python 版は未知項目としてエラーにするため、ロールバック時は `target_lang` 行を外してください。
 
-| 症状 | 確認 |
-|---|---|
-| `doctor` でモデルが見つからない | `curl -s http://127.0.0.1:1234/v1/models` の ID を `model` に設定 |
-| 接続失敗になる | WSL の `127.0.0.1` は Windows 側に届きません。Windows ホストの RFC1918 IP を設定 |
-| Codex のセッションが出ない | `CODEX_HOME`、`sessions/**/rollout-*.jsonl`、`session_meta` を確認 |
-| Claude Code のセッションが出ない | `CLAUDE_CONFIG_DIR` / `~/.claude/projects`、`<project>/<uuid>.jsonl` を確認。`transpane --source claude doctor` で root を確認 |
-| `対象イベント未検出` と出る | 形式変更、未対応の content、内部 wrapper や synthetic 応答だけのセッションなどの可能性があります。`inspect` で件数を確認し、本文は送信されません |
-| `未対応の履歴形式` と出る | Codex 更新で形式が変わった可能性があります。`inspect` で件数を確認し、本文は送信されません |
-| Claude Code で応答が出ない | thinking / tool_use / tool_result / subagent / 内部注入は表示対象外です。通常の assistant text だけが表示されます |
-| 翻訳が `部分翻訳` のまま | 保護マーカーの復元失敗・長文分割不可・一部セグメント失敗。`r` で再試行 |
-| キャッシュの警告が出る | `~/.cache/transpane` の権限を確認。既存 DB は自動変更・削除されません |
+```bash
+git worktree add /tmp/transpane-python f199bb6cce011c80d28f7cdfe91929d62d30c08f
+cd /tmp/transpane-python
+uv sync --locked
+uv run which transpane
+uv run transpane doctor
 ```
+
+使い終えたら `git worktree remove /tmp/transpane-python` で後片付けできます。
+
+### 関連ドキュメント
+
+- [開発者ガイド](docs/development.md): 環境構築、合成データによる検証、変更・PR 手順、mise タスク・CI、残存 Python 実装の位置付け
+- [現行実装の技術概要](docs/architecture.md): パッケージ構成、依存方向、transcript 読取、Monitor 状態所有、翻訳フロー、安全境界、TUI の責務
+- [保守性 Quality Gate](docs/quality-gate.md): 品質基準、必須・警告・診断、depguard、例外運用、マージ制御の正本
+- [AGENTS.md](AGENTS.md): 開発エージェントの行動規範とレビュー境界
+- [Go 移植設計書](docs/superpowers/specs/transpane-go-migration-design-v1.0.md): 承認済みの設計判断と互換性方針
+- [Session Picker 設計書](docs/superpowers/specs/2026-11-28-session-picker-design.md): セッション選択画面の設計
+- [Go 移植検証レポート](docs/superpowers/plans/2026-11-26-go-migration-report.md): 移行時の検証記録（G01〜G26）
