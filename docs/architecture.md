@@ -68,7 +68,7 @@ flowchart LR
 | `internal/translate` | `net/http` による `GET /v1/models` と `POST /v1/chat/completions`、タイムアウト・サイズ・UTF-8・`finish_reason` 検証、`ErrorKind` 分類（状態を持たない） |
 | `internal/monitor` | 単一イベントループによる全可変状態の所有、`readerLoop` / `translationLoop`、優先度 `Scheduler`、世代・revision 管理、履歴読戻し、再構築、不変スナップショット配信 |
 | `internal/tui` | Bubble Tea v2 モデル（`App`）、セッション選択画面（`picker`）、viewport・折返し・コード強調・`NO_COLOR`・スクロール anchor 復元、表示サニタイズ |
-| `internal/compat` / `internal/deps` | テスト専用パッケージ。Python oracle golden 回帰検証と主要外部依存のスモークテスト |
+| `internal/compat` / `internal/deps` | テスト専用パッケージ。静的 golden（`testdata/compat/`）による互換性回帰テストと主要外部依存のスモークテスト |
 
 ## Transcript の発見・抽出・増分読み取り
 
