@@ -1,0 +1,90 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: mise install
+      - run: git diff --check
+      - run: go mod verify
+      - run: go test ./...
+      - run: go vet ./...
+      - run: golangci-lint run ./...
+      - run: golangci-lint fmt --diff
+      - run: govulncheck ./...
+      - run: CGO_ENABLED=1 go test -race ./...
+
+  release:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: mise install
+      - name: Build and verify release archive
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "error: tag must match vX.Y.Z: ${TAG}" >&2
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+            -trimpath \
+            -ldflags "-s -w -X github.com/yuggr/transpane/internal/cli.Version=${VERSION} -X github.com/yuggr/transpane/internal/cli.Commit=${GITHUB_SHA}" \
+            -o dist/transpane ./cmd/transpane
+          file dist/transpane
+          LDD_OUT="$(ldd dist/transpane 2>&1 || true)"
+          if printf '%s\n' "${LDD_OUT}" | grep -q 'not a dynamic executable\|動的実行ファイルではありません'; then
+            echo "static binary confirmed"
+          else
+            printf '%s\n' "${LDD_OUT}"
+            echo "error: binary is not statically linked" >&2
+            exit 1
+          fi
+          VERSION_OUT="$(./dist/transpane --version)"
+          echo "${VERSION_OUT}"
+          case "${VERSION_OUT}" in
+            "transpane ${VERSION} (${GITHUB_SHA}, "*) ;;
+            *)
+              echo "error: unexpected --version output: ${VERSION_OUT}" >&2
+              exit 1
+              ;;
+          esac
+          cp LICENSE dist/LICENSE
+          cp README.md dist/README.md
+          tar -C dist -czf dist/transpane-linux-amd64.tar.gz transpane LICENSE README.md
+          (cd dist && sha256sum transpane-linux-amd64.tar.gz > SHA256SUMS)
+          (cd dist && sha256sum -c SHA256SUMS)
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          FLAGS=(--title "${TAG}" --generate-notes)
+          if [[ "${TAG}" == *-* ]]; then
+            FLAGS+=(--prerelease)
+          fi
+          gh release create "${TAG}" \
+            dist/transpane-linux-amd64.tar.gz \
+            dist/SHA256SUMS \
+            "${FLAGS[@]}"

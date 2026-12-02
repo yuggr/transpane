@@ -57,33 +57,36 @@ Codex / 01a1e80f… | PLaMo: 接続成功 | en→ja | 待ち: 0 | 最終更新: 
 - **ローカル翻訳サーバー**: OpenAI 互換 API（`GET /v1/models`、`POST /v1/chat/completions`）を提供するローカルの PLaMo 3 Translate 2B（例: LM Studio）。多言語指定と `form` 省略を使う場合は、更新済みの GGUF チャットテンプレート（2026-11-08 以降）を前提とします。
 - **ソースビルド時の開発要件**: `git` と Go 1.27.4（`mise` 推奨）
 
-### 2. ビルドとインストール
+### 2. インストール
 
-現時点で GitHub Releases に公開リリースはありません。CI の `check` ワークフローは確認用 artifact（`transpane-linux-amd64.tar.gz`、`SHA256SUMS`）を生成しますが、公開配布物ではないため、現時点の導入手順はソースビルドです。
+[GitHub Releases](https://github.com/yuggr/transpane/releases) から `transpane-linux-amd64.tar.gz` と `SHA256SUMS` を取得し、チェックサム検証後に配置します。
+
+```bash
+sha256sum -c SHA256SUMS
+tar -xzf transpane-linux-amd64.tar.gz
+mkdir -p "$HOME/.local/bin"
+install -m 0755 ./transpane "$HOME/.local/bin/transpane"
+command -v transpane
+transpane --version
+```
+
+`command -v transpane` が見つからない場合は、`~/.local/bin` を `PATH` に追加してください。既存の Python 版実行ファイルがある場合は上書きせず、`command -v transpane` で選択される実体を確認してください。
+
+ソースからビルドする場合は Go 1.27.4（`mise` 推奨）でビルドできます。
 
 ```bash
 git clone https://github.com/yuggr/transpane.git
 cd transpane
 mise install
 mise run build
+install -m 0755 ./dist/transpane "$HOME/.local/bin/transpane"
 ```
 
-`mise` を使わない場合は、Go 1.27.4 で直接ビルドできます。
+`mise` を使わない場合は直接ビルドできます。
 
 ```bash
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/transpane ./cmd/transpane
 ```
-
-インストール先ディレクトリを作成して配置し、`PATH` 上で Go 版が選ばれることを確認します。既存の Python 版実行ファイルがある場合は上書きせず、`command -v transpane` で選択される実体を確認してください。
-
-```bash
-mkdir -p "$HOME/.local/bin"
-install -m 0755 ./dist/transpane "$HOME/.local/bin/transpane"
-command -v transpane
-transpane --version
-```
-
-`command -v transpane` が見つからない場合は、`~/.local/bin` を `PATH` に追加してください。
 
 ### 3. ローカル翻訳サーバーの準備とモデル ID の確認
 
