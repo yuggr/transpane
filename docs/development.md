@@ -74,7 +74,7 @@ mise run build
 
 ### 1. 合成 transcript とローカル mock サーバーによる検証
 
-`scripts/dev/verify/` を使うと、個人の `~/.config`、`~/.cache`、`~/.codex`、`~/.claude` に触れずに `doctor`・`sessions`・`inspect` と対話 TUI を確認できる。このコマンドは `testdata/compat/` の合成 fixture を一時ディレクトリへ配置し、空きポートのローカルループバック（`127.0.0.1`）で OpenAI 互換の mock サーバーを起動する。終了時に mock サーバーの停止と一時ディレクトリの削除を自動で行う。
+`scripts/dev/verify/` を使うと、個人の `~/.config`、`~/.cache`、`~/.codex`、`~/.claude` に触れずに `doctor`・`sessions`・`inspect` と対話 TUI を確認できる。このコマンドは同梱の合成 fixture（`scripts/dev/verify/fixtures/`）を一時ディレクトリへ配置し、空きポートのローカルループバック（`127.0.0.1`）で OpenAI 互換の mock サーバーを起動する。終了時に mock サーバーの停止と一時ディレクトリの削除を自動で行う。
 
 1. `./dist/transpane` が未ビルドの場合は先にビルドする。
 
@@ -154,10 +154,10 @@ mise exec -- go run ./scripts/dev/verify tui
 
 ## 実装構成とテストの使い分け
 
-### 実装と合成 fixture の位置付け
+### 実装の位置付け
 
-- **現行実装（正本）**: `cmd/transpane/` と `internal/` 配下の Go コード、および `scripts/quality/`（品質ゲート CLI）・`scripts/dev/verify/`（開発用検証 CLI）の Go ツール。開発・リリースビルド・通常の CI（`test` / `quality` / `diagnostics` / `race` / `build`）は Go ツールチェーンのみで完結する。
-- **合成検証用 fixture**: `testdata/compat/` 配下の `codex_paginated.jsonl` と `11111111-1111-4111-8111-111111111111.jsonl`。個人ログへ触れずに `doctor` / `sessions` / `inspect` と TUI を確認するための合成 transcript として使う。旧 Python 実装を参照する場合は [README.md](../README.md) のロールバック手順どおり git 履歴の固定コミットを使う。
+- **現行実装（正本）**: `cmd/transpane/` と `internal/` 配下の Go コード、および `scripts/quality/`（品質ゲート CLI）・`scripts/dev/verify/`（合成検証 CLI と同梱 fixture）の Go ツール。開発・リリースビルド・通常の CI（`test` / `quality` / `diagnostics` / `race` / `build`）は Go ツールチェーンのみで完結する。
+- **旧 Python 実装の参照**: リポジトリからは削除済みである。参照が必要な場合は [README.md](../README.md) のロールバック手順どおり git 履歴の固定コミットを使う。
 
 ### テストの使い分け
 
