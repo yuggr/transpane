@@ -152,6 +152,8 @@ mise exec -- go run ./scripts/dev/verify tui
 
 必須チェック（`test` / `quality` / `race` / `build`）と非必須チェック（`diagnostics`）、およびリポジトリの Rulesets / branch protection 設定との関係は [保守性 Quality Gate](quality-gate.md) §8 を参照する。
 
+`.github/workflows/release.yml` は `v*` タグの push をトリガーに実行する。`verify` ジョブ（`contents: read`）で `test` / `vet` / `golangci-lint` / `govulncheck` / `race` を通過した後、`release` ジョブ（`contents: write`）がタグから `internal/cli.Version` と `internal/cli.Commit` を埋め込んだ `CGO_ENABLED=0` 静的バイナリをビルド・検証し、`transpane-linux-amd64.tar.gz` と `SHA256SUMS` を GitHub Release として公開する。
+
 ## 実装構成とテストの使い分け
 
 ### 実装の位置付け
