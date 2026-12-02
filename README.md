@@ -290,57 +290,13 @@ Claude Code（`~/.claude/CLAUDE.md` 等）の例:
 | `部分翻訳` のままになる | 保護マーカーの復元失敗、1000 文字超の分割不可、または一部セグメントの失敗。`r` で失敗分を再試行する |
 | キャッシュの警告が出る | `${XDG_CACHE_HOME:-~/.cache}/transpane`（`0700`）と DB（`0600`）の権限を確認する。既存 DB は自動変更・削除されない |
 
-## 安全性と制約
+## 注意点
 
-### ローカル HTTP の境界
-
-- `base_url` は HTTP・IP リテラル・パス `/v1` のみ許可します。
-- 許可 IP は loopback（`127.0.0.0/8`, `::1`）と RFC1918（`10/8`, `172.16/12`, `192.168/16`）だけです。ホスト名、userinfo、query、fragment、公開 IP、HTTP redirect は拒否し、プロキシ環境変数も無視します。
-- 送信するのは `POST /v1/chat/completions`（`stream: false`）のみで、同時要求は 1、保留キューは最大 32 件です。
-
-### 読み取り専用と資格情報の保護
-
-- `CODEX_HOME/sessions/` と `CLAUDE_CONFIG_DIR/projects/` 配下は読み取り専用です。作成・書換え・削除・移動・chmod は行わず、symlink と許可 root 外パスは拒否します。
-- 翻訳サーバーへ送るのは許可イベントの assistant 公開テキスト（および Codex の `Plan`）だけです。ユーザー入力、`thinking`、tool 入出力、system/developer プロンプト、subagent 内部通信、内部 wrapper は送信しません。
-- PEM 秘密鍵、Bearer token、代表的な API キー形式、認証情報付き URL を含む行は送信しません。ただし **検出の完全性は保証できません**。実 transcript には資格情報が含まれ得るため、issue・fixture・PR へ添付しないでください。疎通確認で本文を送る場合も合成した無害な英文を使い、ローカルサーバー側の要求ログ保持は利用者が確認してください。
-- 診断出力（`doctor` / `sessions` / `inspect`）に原文・訳文・HTTP body・トークンは出力しません。端末の ANSI/OSC 制御コードは表示時に除去します。
-- 表示専用ツールです。承認や危険なコマンドの実行可否は、必ず各 CLI 側の原文で判断してください。
-
-### 翻訳対象と Markdown 保護
-
-- 翻訳するのは、トップレベル段落・単純リスト項目（入れ子なし）・1 段引用・ATX 見出しの **1 行の通常文** だけです。
-- コードフェンス、インデントコード、HTML ブロック、表、画像、入れ子リスト、複数行ブロック、数式、構造化データ、独立したコマンド行（`$ ...`）は原文のまま保持します。
-- インラインコード、Markdown リンク、URL、パス、ファイル名、CLI オプション、環境変数、識別子、関数呼び出し、バージョン表記は ASCII マーカーで保護し、復元時に欠落・重複・順序変更・未知マーカーが 1 つでもあればその段落は原文のまま表示します。
-- 日本語・CJK を含む文や ASCII 英字を含まない文は送信しません（保守的な文字種フィルタであり、翻訳先言語の自動検出ではありません）。
-- 長文は 1000 Unicode code point 以下へ分割します。安全に分割できない場合は原文を保持します。
-
-### キャッシュ
-
-- 場所: `${XDG_CACHE_HOME:-~/.cache}/transpane/translations.sqlite3`（ディレクトリ `0700`、DB `0600`）。権限が広い場合は自動変更せず診断して利用停止します。
-- 保存するのは翻訳成功結果だけです。元の transcript や入力本文そのものは保存しません。
-- キャッシュキーは v2 形式（`translation_policy_version = 2`、モデル・`target_lang`・有効 `form`・`base_url` 等を含む長さプレフィックス付き SHA-256）です。モデルを同じ ID のまま差し替えた場合は自動検知しないため、必要なら退避してください。
-- 破損・ロック・書込不可時は既存 DB を削除せずメモリ処理へ切り替えます。
-
-```bash
-# 退避例（削除しない）
-mv ~/.cache/transpane/translations.sqlite3 \
-   ~/.cache/transpane/translations.sqlite3.bak-$(date +%Y%m%d)
-```
-
-### 非対応範囲
-
-- Codex / Claude Code 本体の改造、PTY ラッパー、入力翻訳、翻訳結果の書き戻し、hooks の自動登録
-- CLI の起動・承認・kill、Agent SDK / `claude -p` ラッパー / クラウド API 呼出
-- `thinking`・tool I/O・subagent 通信・添付画像・Claude Code plan ファイル・プロジェクトファイルの自動翻訳
-- rewind / fork 元履歴 / compaction 後の有効 context 再構成
-- 翻訳サーバーの起動・管理、Web UI、複数セッションの同時監視（切替は可能）
-- Windows ネイティブ動作、Linux arm64、macOS、WSL から Windows 側 Claude Code 履歴の暗黙探索
-
-### 確認済み環境と未確認事項
-
-- **実ログ形式の確認（Python 版で確認した構造）**: Codex CLI `0.169.0`（実ログ 16 ファイル、`paginated` を確認。`legacy` と `Plan` は合成 fixture で検証）、Claude Code CLI `2.1.285`（実ログ 146 ファイル、transcript `version` `2.1.205`〜`2.1.259` の構造を確認）。transcript は内部形式のため、上記以外の版・形の互換性は保証しません。
-- **翻訳確認**: LM Studio 上の `plamo-3-translate-2b` で `en -> ja` を確認しています。非日本語 `target_lang` の実モデル翻訳品質、実 RTL 端末表示、実機の Claude Code 実画面・実切替は自動テストでは未確認です（多言語プロンプト生成・キャッシュ分離・折り返しは mock と回帰テストで検証）。
-- **性能**: Python 版の参考値（合成ログ・同一マシン・ウォーム状態・5 回）は、原文表示 中央値 100ms（最大 281ms）、翻訳完了 中央値 507ms（最大 685ms）、モデル初回ロード時 約 11.6 秒です。**Go 版の実測性能は未測定です。** 翻訳の支配要因は外部モデル生成時間であり、Go 移行は速度改善を目的としていません。
+- **承認は原文で判断する**: 本ツールは表示専用です。コマンド実行の承認や破壊的操作の判断は、必ず各 CLI 側の原文で行ってください。
+- **ローカル HTTP のみ**: `base_url` はローカル（loopback / RFC1918）の HTTP IP リテラルとパス `/v1` のみ許可し、プロキシや redirect は使用しません。
+- **実ログを共有しない**: 秘密鍵・Bearer token・代表的な API キー等を含む行は翻訳送信から除外しますが、検出の完全性は保証できません。実 transcript を issue や PR へ添付しないでください。
+- **キャッシュ**: 翻訳成功結果のみを `${XDG_CACHE_HOME:-~/.cache}/transpane/translations.sqlite3`（ディレクトリ `0700`・DB `0600`）へ保存します。権限が広い場合や破損時は既存 DB を自動変更・削除せず、メモリ処理へ切り替えます。
+- **対象外・詳細仕様**: セッションログの読取契約、Markdown 保護規則、キャッシュキー仕様、非対応範囲の詳細は [現行実装の技術概要](docs/architecture.md)、未確認環境は [開発者ガイド](docs/development.md) を参照してください。
 
 ## 開発と移行
 

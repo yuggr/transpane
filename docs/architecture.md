@@ -8,7 +8,7 @@
 
 Transpane は、既存の Codex CLI および Claude Code CLI が出力する JSONL transcript を読み取り専用で監視し、許可されたメッセージを表示するとともに、ユーザー入力以外の英語テキスト（assistant 応答および Codex の `Plan`）をローカルの PLaMo 3 Translate サーバー（OpenAI 互換 HTTP API）で翻訳して表示する独立 TUI と診断 CLI である。
 
-主な対象外は以下のとおり（詳細は [Go 移植設計書](superpowers/specs/transpane-go-migration-design-v1.0.md) §1.2 および [README.md](../README.md) を参照）。
+主な対象外は以下のとおり（詳細は [Go 移植設計書](superpowers/specs/transpane-go-migration-design-v1.0.md) §1.2 を参照）。
 
 - Codex / Claude Code 本体の改造、PTY/ANSI の書き換え、入力翻訳、翻訳結果の書き戻し
 - クラウド API への fallback、翻訳サーバーの起動・管理、複数セッションの同時監視
