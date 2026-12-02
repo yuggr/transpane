@@ -302,29 +302,13 @@ Claude Code（`~/.claude/CLAUDE.md` 等）の例:
 
 ### 最小限の開発コマンド
 
-Go 版の開発・検証は `mise` で固定したツールチェーンを使います。
+開発・検証は `mise` で固定したツールチェーンを使います。
 
 ```bash
 mise install
 mise run check        # go vet + go test + 必須 golangci-lint
 mise run build        # CGO_ENABLED=0 Linux amd64
 ```
-
-### Python 版からの移行とロールバック
-
-Go 版は既存の設定ファイル、transcript、SQLite キャッシュ DB をそのまま開けます（SQLite スキーマは維持）。多言語 `target_lang` 対応に伴いキャッシュキーを v2 へ分離したため、旧 v1 レコードとは一致せず初回は再翻訳されますが、旧 v1 レコード自体は削除せず残ります。**既存キャッシュ DB は削除しないでください。**
-
-問題が発生した場合は、Python 版を含む固定コミットを別 worktree にチェックアウトし、`uv run transpane` で旧実装を明示的に起動できます（裸の `transpane` を実行すると `PATH` 上の Go 版が起動し得るため、`uv run` 経由で実行してください）。Go 版で `config.toml` に `target_lang` を追記している場合、旧 Python 版は未知項目としてエラーにするため、ロールバック時は `target_lang` 行を外してください。
-
-```bash
-git worktree add /tmp/transpane-python f199bb6cce011c80d28f7cdfe91929d62d30c08f
-cd /tmp/transpane-python
-uv sync --locked
-uv run which transpane
-uv run transpane doctor
-```
-
-使い終えたら `git worktree remove /tmp/transpane-python` で後片付けできます。
 
 ### 関連ドキュメント
 
