@@ -7,20 +7,30 @@ go = "1.27.4"
 description = "Run vet, tests and required lint"
 run = "go vet ./... && go test ./... && golangci-lint run ./..."
 
+[tasks."quality:build"]
+description = "Build the quality gate CLI binary"
+run = "go build -o dist/quality ./scripts/quality"
+
 [tasks."quality:advisory"]
 description = "Run non-blocking maintainability warnings"
+depends = ["quality:build"]
 run = [
-  "bash scripts/quality/lint-advisory.sh",
-  "bash scripts/quality/file-lines.sh",
+  "./dist/quality advisory-lint",
+  "./dist/quality file-lines",
 ]
 
 [tasks."quality:selftest"]
 description = "Verify the quality gate detects synthetic violations"
-run = ["python3 scripts/quality/selftest.py", "python3 -m unittest discover -s scripts/quality"]
+depends = ["quality:build"]
+run = [
+  "./dist/quality selftest",
+  "go test ./scripts/quality",
+]
 
 [tasks."quality:diagnose"]
 description = "Report base/head maintainability diagnostics with Omen"
-run = "mise x rust@1.92.0 cargo:omen-cli@5.1.0 -- bash scripts/quality/diagnose.sh"
+depends = ["quality:build"]
+run = "mise x rust@1.92.0 cargo:omen-cli@5.1.0 -- ./dist/quality diagnose"
 
 [tasks.race]
 description = "Run the race detector"
