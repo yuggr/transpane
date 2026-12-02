@@ -74,115 +74,30 @@ mise run build
 
 ### 1. 合成 transcript とローカル mock サーバーによる検証
 
-個人の `~/.config`、`~/.cache`、`~/.codex`、`~/.claude` へ一切触れずに、`doctor` / `sessions` / `inspect` とローカル HTTP 接続を確認できる。
+`scripts/dev/verify/` を使うと、個人の `~/.config`、`~/.cache`、`~/.codex`、`~/.claude` に触れずに `doctor`・`sessions`・`inspect` と対話 TUI を確認できる。このコマンドは `testdata/compat/` の合成 fixture を一時ディレクトリへ配置し、空きポートのローカルループバック（`127.0.0.1`）で OpenAI 互換の mock サーバーを起動する。終了時に mock サーバーの停止と一時ディレクトリの削除を自動で行う。
 
-1. 一時ディレクトリを作り、設定と合成 fixture（`testdata/compat/`）を配置する。
-
-```bash
-WORK=$(mktemp -d)
-mkdir -p \
-  "$WORK/config/transpane" \
-  "$WORK/cache" \
-  "$WORK/codex/sessions/2026/11/25" \
-  "$WORK/claude/projects/demo"
-chmod 0700 "$WORK/cache"
-
-cp testdata/compat/codex_paginated.jsonl \
-  "$WORK/codex/sessions/2026/11/25/rollout-2026-11-25-compat.jsonl"
-cp testdata/compat/11111111-1111-4111-8111-111111111111.jsonl \
-  "$WORK/claude/projects/demo/11111111-1111-4111-8111-111111111111.jsonl"
-
-cat <<'EOF' > "$WORK/config/transpane/config.toml"
-[translation]
-base_url = "http://127.0.0.1:18080/v1"
-model = "plamo-3-translate-2b"
-target_lang = "ja"
-form = "polite"
-EOF
-```
-
-2. 別ターミナルで `127.0.0.1:18080` に OpenAI 互換の mock サーバーを起動する。
+1. `./dist/transpane` が未ビルドの場合は先にビルドする。
 
 ```bash
-MOCK=$(mktemp /tmp/transpane-mock-XXXXXX.go)
-trap 'rm -f "$MOCK"' EXIT
-cat <<'EOF' > "$MOCK"
-package main
-
-import (
-	"encoding/json"
-	"log"
-	"net/http"
-)
-
-func main() {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"data": []map[string]string{{"id": "plamo-3-translate-2b"}},
-		})
-	})
-	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Messages []struct {
-				Content string `json:"content"`
-			} `json:"messages"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) == 0 {
-			http.Error(w, "bad request", http.StatusBadRequest)
-			return
-		}
-		userText := req.Messages[len(req.Messages)-1].Content
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"choices": []map[string]any{{
-				"finish_reason": "stop",
-				"message":       map[string]string{"content": "[mock-ja] " + userText},
-			}},
-		})
-	})
-	log.Fatal(http.ListenAndServe("127.0.0.1:18080", mux))
-}
-EOF
-mise exec -- go run "$MOCK"
+mise run build
 ```
 
-3. 環境変数を一時ディレクトリへ向け、`doctor`・`sessions`・`inspect` を実行する。
+2. 非対話のスモーク検証を実行し、`doctor`、`sessions`、`inspect`（Codex / Claude）を順に確認する。
 
 ```bash
-XDG_CONFIG_HOME="$WORK/config" \
-XDG_CACHE_HOME="$WORK/cache" \
-CODEX_HOME="$WORK/codex" \
-CLAUDE_CONFIG_DIR="$WORK/claude" \
-  ./dist/transpane doctor
-
-XDG_CONFIG_HOME="$WORK/config" \
-XDG_CACHE_HOME="$WORK/cache" \
-CODEX_HOME="$WORK/codex" \
-CLAUDE_CONFIG_DIR="$WORK/claude" \
-  ./dist/transpane sessions
-
-XDG_CONFIG_HOME="$WORK/config" \
-XDG_CACHE_HOME="$WORK/cache" \
-CODEX_HOME="$WORK/codex" \
-CLAUDE_CONFIG_DIR="$WORK/claude" \
-  ./dist/transpane inspect --session codex:compat-codex
-
-XDG_CONFIG_HOME="$WORK/config" \
-XDG_CACHE_HOME="$WORK/cache" \
-CODEX_HOME="$WORK/codex" \
-CLAUDE_CONFIG_DIR="$WORK/claude" \
-  ./dist/transpane inspect --session claude:11111111-1111-4111-8111-111111111111
+mise exec -- go run ./scripts/dev/verify smoke
 ```
 
-上の CLI コマンドで確認できる範囲は以下のとおりである。
+各コマンドが確認する範囲は以下のとおりである。
 
 - `doctor`: 設定読込、root の読取権限、キャッシュ権限、`GET /v1/models` 接続とモデル ID の一致（翻訳本文は送信しない）
 - `sessions` / `inspect`: セッション発見、形式判定、イベント抽出件数の確認（HTTP 通信は行わない）
 
-`POST /v1/chat/completions` の翻訳送信、検証・キャッシュ保存、画面反映・キー操作（`o` / `r` / `h` / `s` / `q`）まで通して確認するには、対話端末（TTY）上で同じ環境変数を指定して `./dist/transpane` を起動し、セッションを選択する（自動テストでは `internal/monitor` と `internal/tui` のテストで検証している）。
-検証が終わったら mock サーバーを停止し、`rm -rf "$WORK"` で一時ディレクトリを削除する。
+3. `POST /v1/chat/completions` の翻訳送信、検証・キャッシュ保存、画面反映、キー操作（`o` / `r` / `h` / `s` / `q`）まで通して確認するには、対話端末（TTY）上で次を実行してセッションを選択する（自動テストでは `internal/monitor` と `internal/tui` のテストで検証している）。
+
+```bash
+mise exec -- go run ./scripts/dev/verify tui
+```
 
 ### 2. 実機検証（LM Studio と Codex / Claude Code CLI）
 
@@ -241,7 +156,7 @@ CLAUDE_CONFIG_DIR="$WORK/claude" \
 
 ### 実装と合成 fixture の位置付け
 
-- **現行実装（正本）**: `cmd/transpane/` と `internal/` 配下の Go コード、および `scripts/quality/` の Go 製品質ゲート CLI。開発・リリースビルド・通常の CI（`test` / `quality` / `diagnostics` / `race` / `build`）は Go ツールチェーンのみで完結する。
+- **現行実装（正本）**: `cmd/transpane/` と `internal/` 配下の Go コード、および `scripts/quality/`（品質ゲート CLI）・`scripts/dev/verify/`（開発用検証 CLI）の Go ツール。開発・リリースビルド・通常の CI（`test` / `quality` / `diagnostics` / `race` / `build`）は Go ツールチェーンのみで完結する。
 - **合成検証用 fixture**: `testdata/compat/` 配下の `codex_paginated.jsonl` と `11111111-1111-4111-8111-111111111111.jsonl`。個人ログへ触れずに `doctor` / `sessions` / `inspect` と TUI を確認するための合成 transcript として使う。旧 Python 実装を参照する場合は [README.md](../README.md) のロールバック手順どおり git 履歴の固定コミットを使う。
 
 ### テストの使い分け
