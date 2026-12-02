@@ -76,7 +76,7 @@ mise run build
 
 `scripts/dev/verify/` を使うと、個人の `~/.config`、`~/.cache`、`~/.codex`、`~/.claude` に触れずに `doctor`・`sessions`・`inspect` と対話 TUI を確認できる。このコマンドは同梱の合成 fixture（`scripts/dev/verify/fixtures/`）を一時ディレクトリへ配置し、空きポートのローカルループバック（`127.0.0.1`）で OpenAI 互換の mock サーバーを起動する。終了時に mock サーバーの停止と一時ディレクトリの削除を自動で行う。
 
-1. `./dist/transpane` が未ビルドの場合は先にビルドする。
+1. `./dist/transpane` が未ビルド、またはコード変更後の場合は先にビルドする。
 
 ```bash
 mise run build
@@ -179,7 +179,7 @@ mise exec -- go run ./scripts/dev/verify tui
 | `go: command not found` または想定外の Go 版が使われる | `mise install` 後、`mise exec -- ...` または `mise activate` 済みのシェルで実行する。CI と揃える場合は `GOTOOLCHAIN=local` を付ける |
 | `mise run race` が失敗する | `-race` は `CGO_ENABLED=1` と C コンパイラ（`gcc`）を必要とする。C コンパイラの導入を確認する |
 | `mise run quality:diagnose` が初回非常に遅い、または未コミット変更が反映されない | 初回のみ `mise.toml` で固定した Rust と `omen-cli` を `mise x` でソースビルドする（導入時の実測で約 4 分）。また `./dist/quality diagnose`（`scripts/quality/diagnose.go`）はコミット済み `HEAD` を `git archive` して比較するため、計測したい変更をコミットしてから実行する |
-| 合成検証で `キャッシュディレクトリの権限が広すぎます` が出る | `XDG_CACHE_HOME` 配下の `transpane` ディレクトリが `0700`、DB ファイルが `0600` である必要がある。`chmod 0700` を確認する（既存 DB の権限は自動変更されない） |
+| 手動で `XDG_CACHE_HOME` を指定した場合や実機環境で `キャッシュディレクトリの権限が広すぎます` が出る | `XDG_CACHE_HOME` 配下の `transpane` ディレクトリが `0700`、DB ファイルが `0600` である必要がある。`chmod 0700` を確認する（既存 DB の権限は自動変更されない） |
 | WSL2 から Windows 側 LM Studio に接続できない | WSL のネットワーク構成（NAT / mirrored 等）やサーバー側の待受設定・Windows ファイアウォールに依存する。`127.0.0.1` で届かない構成では、Windows ホストの RFC1918 IP を `base_url` に設定し、待受アドレスとファイアウォールを確認する |
 
 ### 必要な権限
