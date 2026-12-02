@@ -8,7 +8,7 @@
 ## 1. 対象と検査定義
 
 - 保守性の計測対象は `cmd/` と `internal/` の本番 Go コードとする。
-- `*_test.go`、Python 実装、検査スクリプト、testdata、vendor、生成コードは保守性の
+- `*_test.go`、検査スクリプト、testdata、vendor、生成コードは保守性の
   集計から除外する。この除外を既存のテスト・安全性検査の緩和に使わない。
 - 必須 lint の実設定は `.golangci.yml`、警告 lint は `.golangci-advisory.yml` とする。
 - ツールの固定バージョンと実行コマンドは `mise.toml`、CI の実行経路は
