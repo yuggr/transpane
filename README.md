@@ -328,7 +328,7 @@ uv run transpane doctor
 
 ### 関連ドキュメント
 
-- [開発者ガイド](docs/development.md): 環境構築、合成データによる検証、変更・PR 手順、mise タスク・CI、残存 Python 実装の位置付け
+- [開発者ガイド](docs/development.md): 環境構築、合成データによる検証、変更・PR 手順、mise タスク・CI、テストの使い分け
 - [現行実装の技術概要](docs/architecture.md): パッケージ構成、依存方向、transcript 読取、Monitor 状態所有、翻訳フロー、安全境界、TUI の責務
 - [保守性 Quality Gate](docs/quality-gate.md): 品質基準、必須・警告・診断、depguard、例外運用、マージ制御の正本
 - [AGENTS.md](AGENTS.md): 開発エージェントの行動規範とレビュー境界
