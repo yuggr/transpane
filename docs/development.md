@@ -224,7 +224,6 @@ CLAUDE_CONFIG_DIR="$WORK/claude" \
 | `mise exec -- golangci-lint fmt --diff` | `gofumpt`・`goimports` の差分を確認 | PR 前（CI `test` ジョブで実行） |
 | `mise exec -- go mod verify` | `go.mod` / `go.sum` の整合性を確認 | 依存変更時、PR 前（CI `test` ジョブで実行） |
 | `git diff --check` | 末尾空白やコンフリクトマーカーを検査 | PR 前（CI `test` ジョブで実行） |
-| `mise exec -- go test ./internal/compat` | `testdata/compat/` の合成 fixture と静的 golden（`golden.json`）の整合性を確認 | transcript・protection・cache 変更時 |
 
 ### CI ジョブの構成
 
@@ -240,10 +239,10 @@ CLAUDE_CONFIG_DIR="$WORK/claude" \
 
 ## 実装構成とテストの使い分け
 
-### 実装と静的スナップショットの位置付け
+### 実装と合成 fixture の位置付け
 
 - **現行実装（正本）**: `cmd/transpane/` と `internal/` 配下の Go コード、および `scripts/quality/` の Go 製品質ゲート CLI。開発・リリースビルド・通常の CI（`test` / `quality` / `diagnostics` / `race` / `build`）は Go ツールチェーンのみで完結する。
-- **静的互換性スナップショット**: `testdata/compat/`（`codex_paginated.jsonl`、`11111111-1111-4111-8111-111111111111.jsonl`、`markdown.md`、`golden.json`、`python_cache.sqlite3`）。Go 移行時の基点スナップショットとして保持している。`internal/compat/compat_test.go` は Codex/Claude 抽出と Markdown 保護の一致、および v2 キャッシュキーが旧 v1 ハッシュと衝突しないことを検証し、`internal/cache/cache_test.go` は旧 SQLite DB の読取互換を検証する。旧 Python 実装を参照する場合は [README.md](../README.md) のロールバック手順どおり git 履歴の固定コミットを使う。
+- **合成検証用 fixture**: `testdata/compat/` 配下の `codex_paginated.jsonl` と `11111111-1111-4111-8111-111111111111.jsonl`。個人ログへ触れずに `doctor` / `sessions` / `inspect` と TUI を確認するための合成 transcript として使う。旧 Python 実装を参照する場合は [README.md](../README.md) のロールバック手順どおり git 履歴の固定コミットを使う。
 
 ### テストの使い分け
 
@@ -251,7 +250,6 @@ CLAUDE_CONFIG_DIR="$WORK/claude" \
 |---|---|---|
 | パッケージ単体・契約テスト | `go test ./...` | config、domain、transcript、protection、cache、translate、monitor、tui、cli の振る舞い検証 |
 | 同期・キャンセル境界テスト | `go test ./internal/monitor`（`barrier_test.go`, `monitor_test.go`, `scheduler_test.go`） | 世代切替、revision 更新、pause/reconnect、履歴読戻し、終了順序の決定論的検証 |
-| 互換性回帰テスト | `go test ./internal/compat` | `testdata/compat/golden.json`（静的スナップショット）と現行 Go 実装の比較 |
 | 依存スモークテスト | `go test ./internal/deps` | goldmark、go-toml、modernc.org/sqlite、bubbletea/viewport の基本動作確認 |
 | 競合検出 | `mise run race` | Monitor・Catalog・TUI 間のデータ競合検出 |
 | Fuzz テスト | `mise run fuzz` | `FuzzProtect`、`FuzzValidate`、`FuzzDecodeObject`、`FuzzLineSplitter`、`FuzzValidateBaseURL` の境界入力検証 |

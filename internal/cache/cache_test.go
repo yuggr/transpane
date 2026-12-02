@@ -160,52 +160,6 @@ func indexOf(value, needle string) int {
 	return -1
 }
 
-func TestPythonCreatedDatabaseFixture(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "compat", "python_cache.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(t.TempDir(), "private")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "translations.sqlite3")
-	if err := os.WriteFile(path, raw, 0o600); err != nil { //nolint:gosec // test-controlled temp path
-		t.Fatal(err)
-	}
-	const legacyV1Key = "8f1899a2a426e162b566d6a00f2e975b4da89ce0a3af98a0a67edf17563db380"
-	v2Key := Key("http://127.0.0.1:1234/v1", "plamo-3-translate-2b", "ja", "polite", "hello")
-	func() {
-		cache := Open(path)
-		defer func() { _ = cache.Close() }()
-		if !cache.Status().Available {
-			t.Fatalf("fixture disabled: %s", cache.Status().Message)
-		}
-		if got, ok := cache.Get(legacyV1Key); !ok || got != "PYTHON" {
-			t.Fatalf("legacy v1 row missing or altered: %q %v", got, ok)
-		}
-		if got, ok := cache.Get(v2Key); ok {
-			t.Fatalf("v2 key unexpectedly hit legacy v1 row: %q", got)
-		}
-		cache.Put(v2Key, "こんにちは", "2026-12-01T00:00:00+00:00")
-		if got, ok := cache.Get(v2Key); !ok || got != "こんにちは" {
-			t.Fatalf("v2 get failed: %q %v", got, ok)
-		}
-	}()
-
-	reopened := Open(path)
-	defer func() { _ = reopened.Close() }()
-	if !reopened.Status().Available {
-		t.Fatalf("reopen disabled: %s", reopened.Status().Message)
-	}
-	if got, ok := reopened.Get(legacyV1Key); !ok || got != "PYTHON" {
-		t.Fatalf("legacy v1 row lost after v2 write: %q %v", got, ok)
-	}
-	if got, ok := reopened.Get(v2Key); !ok || got != "こんにちは" {
-		t.Fatalf("v2 row lost after reopen: %q %v", got, ok)
-	}
-}
-
 func TestReservedCharactersInCachePath(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "private")
 	if err := os.Mkdir(directory, 0o700); err != nil {

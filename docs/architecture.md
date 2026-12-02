@@ -68,7 +68,7 @@ flowchart LR
 | `internal/translate` | `net/http` による `GET /v1/models` と `POST /v1/chat/completions`、タイムアウト・サイズ・UTF-8・`finish_reason` 検証、`ErrorKind` 分類（状態を持たない） |
 | `internal/monitor` | 単一イベントループによる全可変状態の所有、`readerLoop` / `translationLoop`、優先度 `Scheduler`、世代・revision 管理、履歴読戻し、再構築、不変スナップショット配信 |
 | `internal/tui` | Bubble Tea v2 モデル（`App`）、セッション選択画面（`picker`）、viewport・折返し・コード強調・`NO_COLOR`・スクロール anchor 復元、表示サニタイズ |
-| `internal/compat` / `internal/deps` | テスト専用パッケージ。静的 golden（`testdata/compat/`）による互換性回帰テストと主要外部依存のスモークテスト |
+| `internal/deps` | テスト専用パッケージ。主要外部依存（goldmark・go-toml・modernc.org/sqlite・bubbletea）のスモークテスト |
 
 ## Transcript の発見・抽出・増分読み取り
 
@@ -192,9 +192,9 @@ flowchart LR
 | CLI 引数・診断・終了コード | `cmd/transpane/main.go`, `internal/cli/{cli,args,doctor,list}.go` | `internal/cli/cli_test.go` |
 | 設定・言語許可リスト・URL 検証 | `internal/config/{config,languages,url}.go` | `internal/config/{config,url}_test.go` |
 | 共通データ型・状態ラベル | `internal/domain/types.go` | `internal/domain/types_test.go` |
-| Discovery・タイトル・増分読取 | `internal/transcript/{discover,catalog,extract,reader,splitter}.go` | `internal/transcript/{discover,catalog,extract,reader,fuzz}_test.go`, `internal/compat/compat_test.go`, [Session Picker 設計書](superpowers/specs/2026-11-28-session-picker-design.md) |
-| Markdown 保護・分割・検証・秘密検出 | `internal/protection/{protect,spans,split,validate}.go` | `internal/protection/{protect,validate,backtrack,unicode,fuzz}_test.go`, `internal/compat/compat_test.go` |
-| SQLite キャッシュ・v2 キー | `internal/cache/{cache,key}.go` | `internal/cache/{cache,key}_test.go`, `internal/compat/compat_test.go` |
+| Discovery・タイトル・増分読取 | `internal/transcript/{discover,catalog,extract,reader,splitter}.go` | `internal/transcript/{discover,catalog,extract,reader,fuzz}_test.go`, [Session Picker 設計書](superpowers/specs/2026-11-28-session-picker-design.md) |
+| Markdown 保護・分割・検証・秘密検出 | `internal/protection/{protect,spans,split,validate}.go` | `internal/protection/{protect,validate,backtrack,unicode,fuzz}_test.go` |
+| SQLite キャッシュ・v2 キー | `internal/cache/{cache,key}.go` | `internal/cache/{cache,key}_test.go` |
 | PLaMo HTTP クライアント・失敗分類 | `internal/translate/{client,errors}.go` | `internal/translate/client_test.go` |
 | 状態所有・スケジューリング・世代管理 | `internal/monitor/{monitor,loop,session,poll,history,translation,worker,scheduler,status,view}.go` | `internal/monitor/{monitor,barrier,scheduler}_test.go` |
 | TUI 表示・折返し・Picker | `internal/tui/{app,view,styles,markup,sanitize,picker,picker_view,picker_labels}.go` | `internal/tui/{tui,picker,style_render,wrap_render,markup}_test.go`, [Session Picker 設計書](superpowers/specs/2026-11-28-session-picker-design.md) |
