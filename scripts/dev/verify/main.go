@@ -14,7 +14,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"syscall"
+	"time"
 )
+
+const childWaitDelay = 3 * time.Second
 
 type transpaneCommand int
 
@@ -95,6 +98,9 @@ func printUsage(w io.Writer) {
 func runSmoke(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, deps cliDeps) int {
 	return withVerifyEnv(ctx, deps, stderr, func(root string, env []string) int {
 		for _, step := range smokeSteps {
+			if ctx.Err() != nil {
+				return 1
+			}
 			_, _ = fmt.Fprintf(stdout, "==> ./dist/transpane %s\n", step.label)
 			code, err := deps.runCommand(ctx, root, env, step.command, stdin, stdout, stderr)
 			if err != nil {
@@ -103,6 +109,9 @@ func runSmoke(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, de
 			}
 			if code != 0 {
 				return code
+			}
+			if ctx.Err() != nil {
+				return 1
 			}
 		}
 		return 0
@@ -194,24 +203,49 @@ func buildTranspaneCmd(ctx context.Context, target transpaneCommand) (*exec.Cmd,
 	}
 }
 
-func defaultRunCommand(ctx context.Context, root string, env []string, target transpaneCommand, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	cmd, err := buildTranspaneCmd(ctx, target)
-	if err != nil {
-		return 1, err
-	}
+func configureTranspaneCmd(cmd *exec.Cmd, root string, env []string, stdin io.Reader, stdout, stderr io.Writer) {
 	cmd.Dir = root
 	cmd.Env = env
 	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
+	cmd.Cancel = func() error {
+		return cmd.Process.Signal(syscall.SIGTERM)
+	}
+	cmd.WaitDelay = childWaitDelay
+}
+
+func runPreparedCmd(cmd *exec.Cmd) (int, error) {
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			return exitErr.ExitCode(), nil
+			return exitCodeFromError(exitErr), nil
+		}
+		if errors.Is(err, context.Canceled) && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 0 {
+			return 0, nil
 		}
 		return 1, err
 	}
 	return 0, nil
+}
+
+func exitCodeFromError(exitErr *exec.ExitError) int {
+	if code := exitErr.ExitCode(); code >= 0 {
+		return code
+	}
+	if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		return 128 + int(status.Signal())
+	}
+	return 1
+}
+
+func defaultRunCommand(ctx context.Context, root string, env []string, target transpaneCommand, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	cmd, err := buildTranspaneCmd(ctx, target)
+	if err != nil {
+		return 1, err
+	}
+	configureTranspaneCmd(cmd, root, env, stdin, stdout, stderr)
+	return runPreparedCmd(cmd)
 }
 
 func repoRoot() (string, error) {

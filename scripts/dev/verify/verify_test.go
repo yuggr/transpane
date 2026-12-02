@@ -4,15 +4,49 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
+
+const verifyHelperEnv = "TRANSPANE_VERIFY_TEST_HELPER"
+
+func TestMain(m *testing.M) {
+	switch os.Getenv(verifyHelperEnv) {
+	case "trap-sigterm":
+		runTrapSIGTERMHelper()
+	case "ignore-sigterm":
+		runIgnoreSIGTERMHelper()
+	}
+	os.Exit(m.Run())
+}
+
+func runTrapSIGTERMHelper() {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGTERM)
+	_, _ = fmt.Fprintln(os.Stdout, "ready")
+	<-ch
+	_, _ = fmt.Fprintln(os.Stdout, "caught SIGTERM")
+	os.Exit(0)
+}
+
+func runIgnoreSIGTERMHelper() {
+	signal.Ignore(syscall.SIGTERM)
+	_, _ = fmt.Fprintln(os.Stdout, "ready")
+	select {}
+}
 
 func TestMockHandlerModels(t *testing.T) {
 	t.Parallel()
@@ -404,6 +438,210 @@ func TestRunCLIMissingBinaryAndUsage(t *testing.T) {
 			t.Fatalf("args=%v: expected usage on stderr", args)
 		}
 	}
+}
+
+func TestDefaultCheckBinary(t *testing.T) {
+	t.Parallel()
+
+	missingRoot := t.TempDir()
+	if err := defaultCheckBinary(missingRoot); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing binary err = %v, want os.ErrNotExist", err)
+	}
+
+	dirRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dirRoot, "dist", "transpane"), 0o700); err != nil {
+		t.Fatalf("mkdir dist/transpane: %v", err)
+	}
+	if err := defaultCheckBinary(dirRoot); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("directory binary err = %v, want non-NotExist error", err)
+	}
+
+	fileRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(fileRoot, "dist"), 0o700); err != nil {
+		t.Fatalf("mkdir dist: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(fileRoot, "dist", "transpane"), []byte("bin"), 0o600); err != nil {
+		t.Fatalf("write dist/transpane: %v", err)
+	}
+	if err := defaultCheckBinary(fileRoot); err != nil {
+		t.Fatalf("regular binary err = %v, want nil", err)
+	}
+}
+
+func symlinkTestHelperBinary(t *testing.T) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	fakeRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(fakeRoot, "dist"), 0o700); err != nil {
+		t.Fatalf("mkdir dist: %v", err)
+	}
+	if err := os.Symlink(exe, filepath.Join(fakeRoot, "dist", "transpane")); err != nil {
+		t.Fatalf("symlink test helper: %v", err)
+	}
+	return fakeRoot
+}
+
+func TestDefaultRunCommandGracefulSIGTERM(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	fakeRoot := symlinkTestHelperBinary(t)
+	stdout := newReadyBuffer()
+	var stderr bytes.Buffer
+	env := append(os.Environ(), verifyHelperEnv+"=trap-sigterm")
+
+	type cmdResult struct {
+		code int
+		err  error
+	}
+	done := make(chan cmdResult, 1)
+	go func() {
+		code, err := defaultRunCommand(ctx, fakeRoot, env, cmdTUI, strings.NewReader(""), stdout, &stderr)
+		done <- cmdResult{code: code, err: err}
+	}()
+
+	select {
+	case <-stdout.ready:
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatalf("helper did not become ready (stdout=%q stderr=%q)", stdout.String(), stderr.String())
+	}
+
+	cancel()
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("defaultRunCommand err = %v, want nil (stderr=%q)", res.err, stderr.String())
+	}
+	if res.code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stdout=%q stderr=%q)", res.code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "caught SIGTERM") {
+		t.Fatalf("stdout = %q, want caught SIGTERM", stdout.String())
+	}
+}
+
+func TestRunPreparedCmdSignalExitCode(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	fakeRoot := symlinkTestHelperBinary(t)
+	stdout := newReadyBuffer()
+	var stderr bytes.Buffer
+	cmd, err := buildTranspaneCmd(ctx, cmdTUI)
+	if err != nil {
+		t.Fatalf("buildTranspaneCmd: %v", err)
+	}
+	env := append(os.Environ(), verifyHelperEnv+"=ignore-sigterm")
+	configureTranspaneCmd(cmd, fakeRoot, env, strings.NewReader(""), stdout, &stderr)
+	cmd.WaitDelay = 150 * time.Millisecond
+
+	type cmdResult struct {
+		code int
+		err  error
+	}
+	done := make(chan cmdResult, 1)
+	go func() {
+		code, err := runPreparedCmd(cmd)
+		done <- cmdResult{code: code, err: err}
+	}()
+
+	select {
+	case <-stdout.ready:
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatalf("helper did not become ready (stdout=%q stderr=%q)", stdout.String(), stderr.String())
+	}
+
+	cancel()
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("runPreparedCmd err = %v, want nil (stderr=%q)", res.err, stderr.String())
+	}
+	wantCode := 128 + int(syscall.SIGKILL)
+	if res.code != wantCode {
+		t.Fatalf("exit code = %d, want %d", res.code, wantCode)
+	}
+}
+
+func TestRunCLISmokeIntegration(t *testing.T) {
+	t.Parallel()
+
+	repo, err := repoRoot()
+	if err != nil {
+		t.Fatalf("repoRoot: %v", err)
+	}
+
+	fakeRoot := t.TempDir()
+	buildCmd := exec.CommandContext(context.Background(), "go", "install", "./cmd/transpane")
+	buildCmd.Dir = repo
+	buildCmd.Env = append(os.Environ(), "GOBIN="+filepath.Join(fakeRoot, "dist"))
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("go install ./cmd/transpane: %v\n%s", err, out)
+	}
+
+	deps := cliDeps{
+		repoRoot:    func() (string, error) { return fakeRoot, nil },
+		checkBinary: defaultCheckBinary,
+		runCommand:  defaultRunCommand,
+		environ:     os.Environ,
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := runCLI(context.Background(), []string{"smoke"}, strings.NewReader(""), &stdout, &stderr, deps)
+	if code != 0 {
+		t.Fatalf("smoke exit code = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+	}
+
+	got := stdout.String()
+	for _, want := range []string{
+		"==> ./dist/transpane doctor",
+		"[OK] モデル " + defaultModel + " が見つかりました",
+		"==> ./dist/transpane sessions",
+		"compat-codex",
+		"11111111-1111-4111-8111-111111111111",
+		"==> ./dist/transpane inspect --session codex:compat-codex",
+		"抽出数: 3",
+		"==> ./dist/transpane inspect --session claude:11111111-1111-4111-8111-111111111111",
+		"抽出数: 2",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("smoke output missing %q:\n%s", want, got)
+		}
+	}
+}
+
+type readyBuffer struct {
+	mu    sync.Mutex
+	buf   bytes.Buffer
+	ready chan struct{}
+	once  sync.Once
+}
+
+func newReadyBuffer() *readyBuffer {
+	return &readyBuffer{ready: make(chan struct{})}
+}
+
+func (b *readyBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	n, err := b.buf.Write(p)
+	if strings.Contains(b.buf.String(), "ready\n") {
+		b.once.Do(func() { close(b.ready) })
+	}
+	b.mu.Unlock()
+	return n, err
+}
+
+func (b *readyBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func envSliceToMap(env []string) map[string]string {
