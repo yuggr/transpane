@@ -501,32 +501,58 @@ func TestMiseTaskExitCodeContract(t *testing.T) {
 		t.Fatalf("mise x diagnose failure exit = %d (err=%v), want 2\n%s%s", res.exitCode, err, res.stdout, res.stderr)
 	}
 
-	// Exit 0 / 1 / 2 through real mise run invoking the compiled dist/quality binary.
+	// Exit 0 / 1 / 2 through real mise run invoking the compiled quality binary,
+	// passing paths via environment variables so spaces or quotes never break TOML/shell parsing.
 	fakeBinDir := buildFakeGolangciLint(t, tmp)
 	fakePath := fakeBinDir + string(os.PathListSeparator) + os.Getenv("PATH")
 	distBin := filepath.Join(repo, "dist", "quality")
-	taskCfg := "[tasks.ok]\nrun = \"" + distBin + " file-lines " + repo + "\"\n\n" +
-		"[tasks.selftest_fail]\nrun = \"" + distBin + " selftest\"\n\n" +
-		"[tasks.measure_err]\nrun = \"" + distBin + " file-lines " + tmp + "\"\n"
-	if err := os.WriteFile(filepath.Join(tmp, "mise.toml"), []byte(taskCfg), 0o600); err != nil {
+
+	tmpR, err := os.OpenRoot(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tmpR.Close() }()
+
+	spacedBin, spacedOKRoot, spacedErrRoot := setupSpacedFixture(t, repoR, tmpR, tmp)
+
+	workDir := filepath.Join(tmp, "work with spaces")
+	if err := tmpR.MkdirAll("work with spaces", 0o750); err != nil {
+		t.Fatal(err)
+	}
+	const taskCfg = `[tasks.ok]
+run = '"$QUALITY_BIN" file-lines "$QUALITY_OK_ROOT"'
+
+[tasks.selftest_fail]
+run = '"$QUALITY_BIN" selftest'
+
+[tasks.measure_err]
+run = '"$QUALITY_BIN" file-lines "$QUALITY_ERR_ROOT"'
+`
+	if err := writeRootFile(tmpR, filepath.Join("work with spaces", "mise.toml"), []byte(taskCfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	miseBaseEnv := map[string]string{
 		"MISE_STATE_DIR":            filepath.Join(tmp, "mise-state"),
 		"MISE_CONFIG_DIR":           filepath.Join(tmp, "mise-config"),
 		"MISE_GLOBAL_CONFIG_FILE":   filepath.Join(tmp, "no-global.toml"),
-		"MISE_CEILING_PATHS":        filepath.Dir(tmp),
-		"MISE_TRUSTED_CONFIG_PATHS": tmp,
+		"MISE_CEILING_PATHS":        tmp,
+		"MISE_TRUSTED_CONFIG_PATHS": workDir,
+		"QUALITY_BIN":               distBin,
+		"QUALITY_OK_ROOT":           repo,
+		"QUALITY_ERR_ROOT":          tmp,
 	}
 
 	miseCases := []struct {
+		name     string
 		task     string
 		extraEnv map[string]string
 		wantExit int
 	}{
-		{"ok", nil, 0},
-		{"selftest_fail", map[string]string{"PATH": fakePath, "FAKE_LINT_EXIT": "1"}, 1},
-		{"measure_err", nil, 2},
+		{"repo ok", "ok", nil, 0},
+		{"selftest failure", "selftest_fail", map[string]string{"PATH": fakePath, "FAKE_LINT_EXIT": "1"}, 1},
+		{"measurement error", "measure_err", nil, 2},
+		{"spaced paths ok", "ok", map[string]string{"QUALITY_BIN": spacedBin, "QUALITY_OK_ROOT": spacedOKRoot}, 0},
+		{"spaced paths error", "measure_err", map[string]string{"QUALITY_BIN": spacedBin, "QUALITY_ERR_ROOT": spacedErrRoot}, 2},
 	}
 	for _, tc := range miseCases {
 		envMap := map[string]string{}
@@ -536,9 +562,50 @@ func TestMiseTaskExitCodeContract(t *testing.T) {
 		for k, v := range tc.extraEnv {
 			envMap[k] = v
 		}
-		res, err = defaultRunCmd(tmp, filteredEnv(envMap), "mise", "run", tc.task)
+		res, err = defaultRunCmd(workDir, filteredEnv(envMap), "mise", "run", tc.task)
 		if err != nil || res.exitCode != tc.wantExit {
-			t.Errorf("mise run %s: exit = %d (err=%v), want %d\n%s%s", tc.task, res.exitCode, err, tc.wantExit, res.stdout, res.stderr)
+			t.Errorf("%s (mise run %s): exit = %d (err=%v), want %d\n%s%s", tc.name, tc.task, res.exitCode, err, tc.wantExit, res.stdout, res.stderr)
 		}
 	}
+}
+
+func setupSpacedFixture(t *testing.T, repoR, tmpR *os.Root, tmp string) (binPath, okRoot, errRoot string) {
+	t.Helper()
+	binBytes, err := repoR.ReadFile(filepath.Join("dist", "quality"))
+	if err != nil {
+		t.Fatalf("read dist/quality: %v", err)
+	}
+	if err := writeRootFile(tmpR, filepath.Join("bin with spaces", "quality"), binBytes, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRootFile(tmpR, filepath.Join("repo with spaces", "cmd", "a.go"), []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRootFile(tmpR, filepath.Join("repo with spaces", "internal", "a.go"), []byte("package internal\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := tmpR.MkdirAll("empty with spaces", 0o750); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(tmp, "bin with spaces", "quality"),
+		filepath.Join(tmp, "repo with spaces"),
+		filepath.Join(tmp, "empty with spaces")
+}
+
+func writeRootFile(r *os.Root, rel string, content []byte, perm os.FileMode) error {
+	if parent := filepath.Dir(rel); parent != "." {
+		if err := r.MkdirAll(parent, 0o750); err != nil {
+			return err
+		}
+	}
+	f, err := r.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+	if err != nil {
+		return err
+	}
+	_, wErr := f.Write(content)
+	cErr := f.Close()
+	if wErr != nil {
+		return wErr
+	}
+	return cErr
 }
