@@ -30,7 +30,6 @@ Windows ネイティブ、Linux arm64、macOS は未確認・未保証とする�
 - `git`
 - `mise`（Go ツールチェーンのバージョン固定に使用）
 - `gcc` または C コンパイラ（`mise run race` の `CGO_ENABLED=1` 実行に必要）
-- `python3`（任意。本書のローカル mock サーバー検証に使用）
 - `uv`（任意。Python oracle の再生成や旧 Python テストを実行する場合のみ必要）
 
 Go、`golangci-lint`、`govulncheck` の固定バージョンは [mise.toml](../mise.toml) を正本とする。
@@ -106,44 +105,48 @@ EOF
 2. 別ターミナルで `127.0.0.1:18080` に OpenAI 互換の mock サーバーを起動する。
 
 ```bash
-python3 - <<'PY'
-import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
+MOCK=$(mktemp /tmp/transpane-mock-XXXXXX.go)
+trap 'rm -f "$MOCK"' EXIT
+cat <<'EOF' > "$MOCK"
+package main
 
-class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path != "/v1/models":
-            self.send_error(404)
-            return
-        body = json.dumps({"data": [{"id": "plamo-3-translate-2b"}]}).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(body)
+import (
+	"encoding/json"
+	"log"
+	"net/http"
+)
 
-    def do_POST(self):
-        if self.path != "/v1/chat/completions":
-            self.send_error(404)
-            return
-        length = int(self.headers.get("Content-Length", "0"))
-        req = json.loads(self.rfile.read(length).decode("utf-8"))
-        user_text = req["messages"][-1]["content"]
-        body = json.dumps({
-            "choices": [{
-                "finish_reason": "stop",
-                "message": {"content": f"[mock-ja] {user_text}"},
-            }]
-        }).encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, fmt, *args):
-        pass
-
-HTTPServer(("127.0.0.1", 18080), Handler).serve_forever()
-PY
+func main() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]string{{"id": "plamo-3-translate-2b"}},
+		})
+	})
+	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) == 0 {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		userText := req.Messages[len(req.Messages)-1].Content
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]string{"content": "[mock-ja] " + userText},
+			}},
+		})
+	})
+	log.Fatal(http.ListenAndServe("127.0.0.1:18080", mux))
+}
+EOF
+mise exec -- go run "$MOCK"
 ```
 
 3. 環境変数を一時ディレクトリへ向け、`doctor`・`sessions`・`inspect` を実行する。
