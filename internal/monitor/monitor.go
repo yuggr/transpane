@@ -244,20 +244,24 @@ func (m *Monitor) Switch(session domain.SessionInfo) {
 }
 
 // Retry reconnects when paused and resends only failed units.
+// It returns without queuing a request when the event queue is full.
 func (m *Monitor) Retry() {
 	select {
 	case m.events <- retryRequest{}:
 	case <-m.done:
 	case <-m.ctx.Done():
+	default:
 	}
 }
 
 // AddHistory adds the previous 50 messages.
+// It returns without queuing a request when the event queue is full.
 func (m *Monitor) AddHistory() {
 	select {
 	case m.events <- historyRequest{}:
 	case <-m.done:
 	case <-m.ctx.Done():
+	default:
 	}
 }
 
