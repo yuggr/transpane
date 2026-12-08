@@ -35,20 +35,26 @@ func (a *App) contentWidth() int {
 const displayTabWidth = 4
 
 func expandTabsForDisplay(line string) string {
-	if !strings.ContainsRune(line, '\t') {
+	tab := strings.IndexByte(line, '\t')
+	if tab < 0 {
 		return line
 	}
 	var builder strings.Builder
+	builder.Grow(len(line) + displayTabWidth)
 	column := 0
-	for _, r := range line {
-		if r == '\t' {
-			spaces := displayTabWidth - column%displayTabWidth
-			builder.WriteString(strings.Repeat(" ", spaces))
-			column += spaces
-			continue
+	for {
+		segment := line[:tab]
+		builder.WriteString(segment)
+		column += ansi.StringWidth(segment)
+		spaces := displayTabWidth - column%displayTabWidth
+		builder.WriteString(strings.Repeat(" ", spaces))
+		column += spaces
+		line = line[tab+1:]
+		tab = strings.IndexByte(line, '\t')
+		if tab < 0 {
+			builder.WriteString(line)
+			break
 		}
-		builder.WriteRune(r)
-		column += ansi.StringWidth(string(r))
 	}
 	return builder.String()
 }
