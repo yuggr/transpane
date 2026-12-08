@@ -366,6 +366,28 @@ func TestRenderedViewPreservesBlankLinesAndIndent(t *testing.T) {
 	}
 }
 
+func TestExpandTabsForDisplay(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "no-tab", input: "plain text", want: "plain text"},
+		{name: "leading-tab", input: "\tX", want: "    X"},
+		{name: "zwj-emoji", input: "👩‍💻\tX", want: "👩‍💻  X"},
+		{name: "japanese", input: "日\tX", want: "日  X"},
+		{name: "boundary-ascii", input: "abcd\tX", want: "abcd    X"},
+		{name: "multiple-tabs", input: "a\t日\tX", want: "a   日  X"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := expandTabsForDisplay(tc.input); got != tc.want {
+				t.Fatalf("expandTabsForDisplay(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestHeaderFailureLabelsWrapOnNarrowTerminal(t *testing.T) {
 	view := makeView("a1", "Body.", domain.MessageKindAssistant, domain.TranslationStateFailed, nil)
 	view.ErrorLabels["マーカー順序不一致"] = struct{}{}
